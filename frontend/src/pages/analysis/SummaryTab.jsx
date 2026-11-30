@@ -233,7 +233,8 @@ export default function SummaryTab({ ctx }) {
           </Card>
 
           <Card title="Synthèse par paire de documents" padded={false}>
-            <table className="table table-compact">
+            <div className="table-scroll">
+            <table className="table table-compact table-pairs">
               <thead>
                 <tr>
                   <th>Paire</th>
@@ -264,6 +265,7 @@ export default function SummaryTab({ ctx }) {
                 ))}
               </tbody>
             </table>
+            </div>
           </Card>
         </div>
       )}

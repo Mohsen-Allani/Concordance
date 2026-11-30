@@ -657,6 +657,9 @@
 .table-hover tbody tr:hover { background: var(--primary-soft); }
 .table-compact td,
 .table-compact th { padding: 8px 12px; }
+/* Synthèse par paire : tableau dans une colonne étroite, cellules resserrées. */
+.table-pairs td,
+.table-pairs th { padding: 8px; letter-spacing: 0.02em; }
 .th-sort button {
   display: inline-flex;
   align-items: center;
