@@ -34,13 +34,23 @@ export function AuthProvider({ children }) {
     return u;
   }, []);
 
+  const register = useCallback(async (nom, email, motDePasse) => {
+    const u = await api.register(nom, email, motDePasse);
+    setUser(u);
+    setStatus('authenticated');
+    return u;
+  }, []);
+
   const logout = useCallback(() => {
     api.tokenStore.clear();
     setUser(null);
     setStatus('anonymous');
   }, []);
 
-  const value = useMemo(() => ({ user, status, login, logout }), [user, status, login, logout]);
+  const value = useMemo(
+    () => ({ user, status, login, register, logout }),
+    [user, status, login, register, logout],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

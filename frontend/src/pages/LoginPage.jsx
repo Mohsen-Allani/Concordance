@@ -147,8 +147,7 @@ export default function LoginPage() {
             Se connecter
           </Button>
           <p className="login-help">
-            Pas encore de compte ? Il est créé par l'administrateur avec{' '}
-            <code>concordance create-user</code>.
+            Pas encore de compte ? <Link to="/inscription">Créer un compte</Link>
           </p>
         </form>
         )}

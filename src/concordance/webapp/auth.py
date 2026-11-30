@@ -11,12 +11,14 @@ produits restent valides.
 """
 
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from concordance import config
@@ -26,6 +28,7 @@ from concordance.db.models import Utilisateur
 ALGORITHM = "HS256"
 MIN_SECRET_LENGTH = 16
 BCRYPT_MAX_BYTES = 72       # limite de l'algorithme : au-delà, le mot de passe est tronqué
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 
@@ -104,9 +107,40 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
     if not ok:
         raise HTTPException(status_code=401,
                             detail="Adresse e-mail ou mot de passe incorrect")
+    return _session(user)
+
+
+def _session(user: Utilisateur) -> dict:
+    """Réponse commune à la connexion et à l'inscription : jeton + profil."""
     return {"access_token": create_token(user), "token_type": "bearer",
             "utilisateur": {"id": user.id_utilisateur, "nom": user.nom,
                             "email": user.email, "role": user.role}}
+
+
+class Inscription(BaseModel):
+    nom: str
+    email: str
+    mot_de_passe: str
+
+
+@router.post("/inscription", status_code=201)
+def inscription(data: Inscription):
+    """Création de compte depuis l'interface. Le rôle est toujours
+    « utilisateur » : on ne peut pas s'attribuer un rôle depuis le web.
+    Renvoie directement une session ouverte, comme /token."""
+    from concordance import accounts      # import local : accounts importe ce module
+
+    nom, email = data.nom.strip(), data.email.strip()
+    if not nom:
+        raise HTTPException(422, "Le nom est obligatoire")
+    if not EMAIL_RE.fullmatch(email):
+        raise HTTPException(422, "Adresse e-mail invalide")
+    try:
+        uid = accounts.create_user(nom, email, data.mot_de_passe)
+    except accounts.AccountError as exc:
+        raise HTTPException(422, str(exc)) from None
+    with new_session() as session:
+        return _session(session.get(Utilisateur, uid))
 
 
 @router.get("/me")

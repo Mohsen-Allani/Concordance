@@ -1,8 +1,9 @@
 """Gestion des comptes utilisateurs (BF1).
 
-Il n'y a volontairement pas d'inscription publique : l'application est à usage
-interne (service achat et comptabilité), les comptes sont créés par
-l'administrateur avec `concordance create-user`.
+Deux façons de créer un compte, qui passent toutes deux par `create_user` :
+- depuis l'interface web (page /inscription -> POST /api/auth/inscription),
+  toujours avec le rôle « utilisateur » ;
+- en ligne de commande avec `concordance create-user` (choix du rôle possible).
 """
 
 from sqlalchemy import select

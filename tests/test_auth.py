@@ -85,3 +85,39 @@ def test_creation_de_compte(db):
         accounts.create_user("A B", "a@b.tn", USER_PASSWORD)
     with pytest.raises(accounts.AccountError, match="trop court"):
         accounts.create_user("C D", "c@d.tn", "court")
+
+
+# ------------------------------------------------------------ inscription web
+
+def test_inscription_ouvre_une_session(client):
+    r = client.post("/api/auth/inscription", json={
+        "nom": "Nouvel Utilisateur", "email": "nouveau@entreprise.tn",
+        "mot_de_passe": "motdepasse123"})
+    assert r.status_code == 201, r.text
+    data = r.json()
+    assert data["utilisateur"]["role"] == "utilisateur"
+    me = client.get("/api/auth/me",
+                    headers={"Authorization": f"Bearer {data['access_token']}"})
+    assert me.status_code == 200 and me.json()["email"] == "nouveau@entreprise.tn"
+    # le compte créé permet ensuite de se connecter normalement
+    r = client.post("/api/auth/token", data={"username": "nouveau@entreprise.tn",
+                                             "password": "motdepasse123"})
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("corps, fragment", [
+    ({"nom": "X", "email": "pas-un-email", "mot_de_passe": "motdepasse123"}, "e-mail"),
+    ({"nom": "  ", "email": "x@y.tn", "mot_de_passe": "motdepasse123"}, "nom"),
+    ({"nom": "X", "email": "x@y.tn", "mot_de_passe": "court"}, "trop court"),
+    ({"nom": "X", "email": USER_EMAIL, "mot_de_passe": "motdepasse123"}, "existe déjà"),
+])
+def test_inscription_refusee(client, auth, corps, fragment):
+    r = client.post("/api/auth/inscription", json=corps)
+    assert r.status_code == 422
+    assert fragment in r.json()["detail"]
+
+
+def test_inscription_ne_choisit_pas_le_role(client):
+    r = client.post("/api/auth/inscription", json={
+        "nom": "X", "email": "x@y.tn", "mot_de_passe": "motdepasse123", "role": "admin"})
+    assert r.status_code == 201 and r.json()["utilisateur"]["role"] == "utilisateur"

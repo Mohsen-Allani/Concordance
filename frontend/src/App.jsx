@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 
 import LandingPage from './pages/landing/LandingPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
+import RegisterPage from './pages/RegisterPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import NewAnalysisPage from './pages/NewAnalysisPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
@@ -27,6 +28,7 @@ function RequireAuth({ children }) {
 /* Plan du site :
  *   /            page d'accueil publique (présentation du projet)
  *   /connexion   connexion
+ *   /inscription création de compte
  *   /app/...     espace de travail, réservé aux utilisateurs connectés */
 export default function App() {
   const location = useLocation();
@@ -36,6 +38,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/connexion" element={<LoginPage />} />
+      <Route path="/inscription" element={<RegisterPage />} />
       <Route
         path="/app"
         element={

@@ -80,6 +80,19 @@ export async function login(email, password) {
   return data.utilisateur;
 }
 
+/* Création de compte : la réponse a la même forme que /token, la session
+ * est donc ouverte directement. */
+export async function register(nom, email, motDePasse) {
+  tokenStore.clear();
+  const data = await request('/api/auth/inscription', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nom, email, mot_de_passe: motDePasse }),
+  });
+  tokenStore.set(data.access_token);
+  return data.utilisateur;
+}
+
 export const me = () => request('/api/auth/me');
 
 /* -------------------------------------------------------- analyses */
