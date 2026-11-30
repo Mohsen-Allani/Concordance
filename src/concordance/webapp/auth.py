@@ -128,7 +128,8 @@ def inscription(data: Inscription):
     """Création de compte depuis l'interface. Le rôle est toujours
     « utilisateur » : on ne peut pas s'attribuer un rôle depuis le web.
     Renvoie directement une session ouverte, comme /token."""
-    from concordance import accounts      # import local : accounts importe ce module
+    # Import local : accounts importe ce module (import circulaire sinon).
+    from concordance import accounts
 
     nom, email = data.nom.strip(), data.email.strip()
     if not nom:
