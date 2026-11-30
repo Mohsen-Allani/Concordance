@@ -27,6 +27,21 @@ services:
       sh -c "alembic upgrade head &&
              concordance serve --host 0.0.0.0 --port 8000 --reload"
 
+  # Interface React en mode développement : serveur Vite avec rechargement
+  # à chaud. Les fichiers de ./frontend sont lus depuis votre disque : un
+  # simple enregistrement met à jour la page, sans --build.
+  frontend:
+    build:
+      context: ./frontend
+      target: build          # étape Node du Dockerfile (pas nginx)
+    command: npm run dev -- --host 0.0.0.0 --port 5173
+    environment:
+      VITE_API_TARGET: http://app:8000
+      VITE_POLLING: "true"   # Docker Desktop sous Windows : surveillance par sondage
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules    # garde les modules Linux de l'image, pas ceux de Windows
+
   db:
     ports:
       - "127.0.0.1:5432:5432"

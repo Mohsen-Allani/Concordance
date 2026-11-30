@@ -11,7 +11,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
-    server: { port: 5173, proxy },
+    server: {
+      port: 5173,
+      proxy,
+      // Docker sous Windows ne transmet pas les événements de fichiers
+      watch: env.VITE_POLLING ? { usePolling: true, interval: 300 } : undefined,
+    },
     preview: { port: 4173, proxy },
   };
 });
