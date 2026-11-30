@@ -40,11 +40,12 @@ def _resources():
     return _client, _schemas
 
 
-def create(nom_fichier: str, nb_octets: int) -> str:
+def create(nom_fichier: str, nb_octets: int, id_utilisateur: int | None = None) -> str:
     job_id = uuid.uuid4().hex
     with _LOCK:
         _JOBS[job_id] = {
             "id": job_id, "fichier": nom_fichier, "octets": nb_octets,
+            "id_utilisateur": id_utilisateur,
             "statut": "en cours", "etape": 0, "detail": "En file d'attente…",
             "id_analyse": None, "erreur": None,
             "debut": datetime.now().isoformat(timespec="seconds"),

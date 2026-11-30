@@ -6,18 +6,47 @@ révisions (correction de valeur, rapprochement, révision invalide), dépôt.
 """
 
 import pytest
+from sqlalchemy import select
 
-from concordance import config
-from concordance.db import save_analysis
+from concordance import accounts, config
+from concordance.db import new_session, save_analysis
+from concordance.db.models import Utilisateur
 from concordance.webapp import jobs
 
+from .conftest import USER_EMAIL
 from .data import SCENARIO, run_chain, seed_summary
 
 
 @pytest.fixture
-def analyse_id(db):
+def analyse_id(db, auth):
+    """Analyse appartenant à l'utilisateur connecté (fixture `auth`)."""
+    with new_session() as session:
+        uid = session.scalar(select(Utilisateur.id_utilisateur)
+                             .where(Utilisateur.email == USER_EMAIL))
     _, doc_details, comparison = run_chain(SCENARIO)
-    return save_analysis(seed_summary(comparison), doc_details, comparison, "terminé")
+    return save_analysis(seed_summary(comparison), doc_details, comparison, "terminé",
+                         id_utilisateur=uid)
+
+
+@pytest.fixture
+def autre_auth(client):
+    """En-têtes d'un second utilisateur, qui ne possède aucune analyse."""
+    accounts.create_user("Autre Utilisateur", "autre@entreprise.tn", "motdepasse456")
+    r = client.post("/api/auth/token",
+                    data={"username": "autre@entreprise.tn", "password": "motdepasse456"})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_isolation_entre_utilisateurs(client, analyse_id, autre_auth):
+    """Un utilisateur ne voit ni ne modifie les analyses d'un autre."""
+    assert client.get("/api/analyses", headers=autre_auth).json() == []
+    assert client.get("/api/stats", headers=autre_auth).json()["total"] == 0
+    assert client.get(f"/api/analyses/{analyse_id}", headers=autre_auth).status_code == 404
+    assert client.get(f"/api/analyses/{analyse_id}/rapport",
+                      headers=autre_auth).status_code == 404
+    rev = {"corrections": {"BL": {"1": {"quantite": "24"}}}}
+    assert client.patch(f"/api/analyses/{analyse_id}/revisions",
+                        headers=autre_auth, json=rev).status_code == 404
 
 
 def test_sante_sans_authentification(client):

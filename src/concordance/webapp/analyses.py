@@ -61,7 +61,8 @@ async def deposer(background: BackgroundTasks,
     pdf_path = config.UPLOADS_DIR / f"{stem}.pdf"
     pdf_path.write_bytes(contenu)
 
-    job_id = jobs.create(fichier.filename or pdf_path.name, len(contenu))
+    job_id = jobs.create(fichier.filename or pdf_path.name, len(contenu),
+                         user.id_utilisateur)
     background.add_task(jobs.run, job_id, pdf_path, user.id_utilisateur)
     return {"job": job_id, "fichier": fichier.filename}
 
@@ -69,7 +70,7 @@ async def deposer(background: BackgroundTasks,
 @router.get("/analyses/jobs/{job_id}")
 def progression(job_id: str, user: Utilisateur = Depends(current_user)):
     job = jobs.get(job_id)
-    if job is None:
+    if job is None or job.get("id_utilisateur") != user.id_utilisateur:
         raise HTTPException(404, "Traitement introuvable")
     return job
 
@@ -91,20 +92,32 @@ def _resume(a: Analyse) -> dict:
     }
 
 
+def _mes_analyses(user: Utilisateur):
+    """Requête de base : uniquement les analyses de l'utilisateur connecté."""
+    return select(Analyse).where(Analyse.id_utilisateur == user.id_utilisateur)
+
+
+def _mon_analyse(session, id_analyse: int, user: Utilisateur) -> Analyse:
+    """L'analyse demandée si elle appartient à l'utilisateur, sinon 404
+    (même réponse qu'une analyse inexistante : on ne révèle pas qu'elle existe)."""
+    a = session.get(Analyse, id_analyse)
+    if a is None or a.id_utilisateur != user.id_utilisateur:
+        raise HTTPException(404, "Analyse introuvable")
+    return a
+
+
 @router.get("/analyses")
 def historique(user: Utilisateur = Depends(current_user)):
     with new_session() as session:
         rows = session.scalars(
-            select(Analyse).order_by(Analyse.date_analyse.desc())).all()
+            _mes_analyses(user).order_by(Analyse.date_analyse.desc())).all()
         return [_resume(a) for a in rows]
 
 
 @router.get("/analyses/{id_analyse}")
 def detail(id_analyse: int, user: Utilisateur = Depends(current_user)):
     with new_session() as session:
-        a = session.get(Analyse, id_analyse)
-        if a is None:
-            raise HTTPException(404, "Analyse introuvable")
+        a = _mon_analyse(session, id_analyse, user)
         documents = []
         for d in sorted(a.documents,
                         key=lambda x: {"BC": 0, "BL": 1, "Facture": 2}
@@ -139,6 +152,8 @@ def detail(id_analyse: int, user: Utilisateur = Depends(current_user)):
 @router.patch("/analyses/{id_analyse}/revisions")
 def reviser(id_analyse: int, revisions: dict,
             user: Utilisateur = Depends(current_user)):
+    with new_session() as session:
+        _mon_analyse(session, id_analyse, user)     # 404 si pas la sienne
     apply_revisions(id_analyse, revisions or {})
     return detail(id_analyse, user)
 
@@ -148,8 +163,8 @@ def reviser(id_analyse: int, revisions: dict,
 @router.get("/analyses/{id_analyse}/rapport")
 def rapport(id_analyse: int, user: Utilisateur = Depends(current_user)):
     with new_session() as session:
-        a = session.get(Analyse, id_analyse)
-        if a is None or a.rapport is None:
+        a = _mon_analyse(session, id_analyse, user)
+        if a.rapport is None:
             raise HTTPException(404, "Aucun rapport pour cette analyse")
         chemin = config.ROOT / a.rapport.chemin_fichier
         if not chemin.is_file():
@@ -168,7 +183,7 @@ def stats(user: Utilisateur = Depends(current_user)):
                                     microsecond=0)
 
     with new_session() as session:
-        analyses = session.scalars(select(Analyse)).all()
+        analyses = session.scalars(_mes_analyses(user)).all()
 
         total = len(analyses)
         cette_semaine = sum(1 for a in analyses
