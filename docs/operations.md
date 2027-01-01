@@ -52,7 +52,7 @@ Everything written at runtime lives in `data/` (or `CONCORDANCE_DATA_DIR`): `out
 ## Security notes
 
 - Passwords are hashed with bcrypt; sessions are signed JWTs. Set a long random `SECRET_KEY` and never commit `.env`.
-- There is no public sign-up. Accounts are created with `concordance create-user`.
+- Anyone who can reach the application can create an account on the sign-up page. `concordance create-user` does the same from the command line. Each user sees only their own analyses.
 - Run behind HTTPS (a reverse proxy such as Caddy or nginx) outside a trusted network.
-- The frontend loads its fonts from Google Fonts. For a fully offline deployment, self-host Manrope and JetBrains Mono.
+- The frontend loads its fonts from Google Fonts. For a fully offline deployment, self-host Plus Jakarta Sans and JetBrains Mono.
 - Uploaded documents and extracted data are business records. Restrict access to `data/` and the database accordingly.

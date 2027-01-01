@@ -1,8 +1,7 @@
 # Local deployment: web application + PostgreSQL.
 #   1. cp .env.example .env   and set SECRET_KEY and GEMINI_API_KEY
 #   2. docker compose up --build
-#   3. docker compose exec app concordance create-user "Your Name" you@example.com
-# The application is then available on http://localhost:8000
+# The application is then available on http://localhost:5173 (API on port 8000)
 services:
   db:
     image: postgres:16-alpine

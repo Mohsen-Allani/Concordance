@@ -41,15 +41,13 @@ Six tables (see `src/concordance/db/models.py`): users, analyses, documents, pro
 
 ## Web application
 
-FastAPI serves a JSON API under `/api` and a vanilla JS single page frontend under `/static`. Authentication is OAuth2 password flow with JWT. Uploads are processed in a FastAPI background task; the client polls a job endpoint for progress. Job state is held in memory and is lost on restart, while analyses are durable in the database. See [api.md](api.md).
+FastAPI serves a JSON API under `/api`. The web interface is a React application built with Vite, in `frontend/`. The first interface, in vanilla JS, is still served by FastAPI at `/`. Each user sees only their own analyses. Authentication is OAuth2 password flow with JWT. Uploads are processed in a FastAPI background task; the client polls a job endpoint for progress. Job state is held in memory and is lost on restart, while analyses are durable in the database. See [api.md](api.md).
 
 ## Known gaps and decisions to make
 
 These are deliberate, documented differences from the original design document.
 
-- **Frontend framework.** The design document shows React and Vite. The implementation is vanilla JS and HTML/CSS. Either build the React frontend or record the choice under "alternatives rejected".
 - **pgvector.** Listed in the design document but unused. The semantic gate is a pairwise veto computed in process, not a similarity search, so pgvector adds nothing. Remove it from the document.
 - **Model abstraction.** `stages/classification.py` and `stages/extraction.py` call the Gemini SDK directly. A thin provider interface would make the Qwen3-VL production path concrete.
-- **Access control.** Any authenticated user can read every analysis. This matches an internal shared-history tool. Per-user or per-role scoping would be a small change in `webapp/analyses.py`.
 - **Dashboard scalability.** `/api/stats` loads analyses in memory. Fine for hundreds, to be replaced by SQL aggregates for thousands.
 - **Concurrency.** Job progress lives in process memory, so the application must run as a single worker. Several workers would need a shared job store or a task queue.

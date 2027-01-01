@@ -4,8 +4,7 @@ Nouvelle interface web de Concordance (React 18 + Vite). Elle remplace
 fonctionnellement l'interface historique de `src/concordance/webapp/static/`,
 **qui reste en place et inchangée** : les deux coexistent.
 
-Aucune ligne du backend n'a été modifiée. L'interface consomme l'API FastAPI
-existante (voir `docs/api.md`).
+L'interface consomme l'API FastAPI (voir `docs/api.md`).
 
 ## Démarrer
 
@@ -33,7 +32,8 @@ Version optimisée : `npm run build`, puis `npm run preview`
 | Route | Écran |
 |---|---|
 | `/` | Page d'accueil publique : présentation du projet, problématique, solution, fonctionnement, résultats, fonctionnalités |
-| `/connexion` | Connexion (compte créé par `concordance create-user`) |
+| `/connexion` | Connexion |
+| `/inscription` | Création de compte |
 | `/app` | Tableau de bord : bannière d'accueil, indicateurs, activité sur 8 semaines, répartition, file de révision |
 | `/app/analyses/nouvelle` | Dépôt d'un PDF et suivi des 5 étapes du traitement |
 | `/app/analyses` | Historique : filtres, recherche, tri, pagination |

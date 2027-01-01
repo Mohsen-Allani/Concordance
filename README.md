@@ -39,7 +39,7 @@ Only L3 and L5 call the model. L6 to L9 are deterministic and can be replayed fo
 
 ## Quick start
 
-Requirements: Python 3.11+, PostgreSQL 14+, a [Gemini API key](https://aistudio.google.com/apikey). WeasyPrint needs the Pango library for PDF reports (see [docs/operations.md](docs/operations.md) for your OS).
+Requirements: Python 3.11+, Node.js 20+, PostgreSQL 14+, a [Gemini API key](https://aistudio.google.com/apikey). WeasyPrint needs the Pango library for PDF reports (see [docs/operations.md](docs/operations.md) for your OS).
 
 ```bash
 git clone https://github.com/Mohsen-Allani/Concordance.git
@@ -51,18 +51,26 @@ pip install -e ".[dev]"
 
 cp .env.example .env               # then edit: DATABASE_URL, SECRET_KEY, GEMINI_API_KEY
 alembic upgrade head               # create the database schema
-concordance create-user "Your Name" you@example.com
-concordance serve                  # http://127.0.0.1:8000
+concordance serve                  # API on http://127.0.0.1:8000
 ```
 
 Generate a secret with `openssl rand -hex 32`.
+
+In a second terminal, start the web interface:
+
+```bash
+cd frontend
+npm install
+npm run dev                        # http://localhost:5173
+```
+
+Then create an account on the sign-up page.
 
 ### With Docker
 
 ```bash
 cp .env.example .env               # set SECRET_KEY and GEMINI_API_KEY
-docker compose up --build          # app on http://localhost:8000, PostgreSQL included
-docker compose exec app concordance create-user "Your Name" you@example.com
+docker compose up --build          # http://localhost:5173, PostgreSQL included
 ```
 
 ## Command line
@@ -97,7 +105,7 @@ All settings come from environment variables or a `.env` file at the project roo
 
 ```bash
 make install     # editable install with dev tools
-make test        # 119 tests, no external service needed
+make test        # no external service needed
 make lint        # ruff
 ```
 
@@ -119,11 +127,12 @@ src/concordance/
   comparison/    L8     matching engine, operator overrides
   reporting/     L9     Jinja2 + WeasyPrint report
   db/            L9     SQLAlchemy models and persistence
-  webapp/               FastAPI routes and static frontend
+  webapp/               FastAPI routes and the first, static interface
   schemas/              JSON schemas sent to the Vision-LLM
   pipeline.py           orchestration of L0 to L9
   replay.py             free replay of L6 to L9
   cli.py                the `concordance` command
+frontend/               React interface (Vite)
 migrations/             Alembic migrations
 tests/                  pytest suite
 docs/                   architecture, API, operations
