@@ -9,6 +9,7 @@ behaves the same wherever it is started.
 """
 
 import os
+import re
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
@@ -87,6 +88,12 @@ WEASYPRINT_DLL_DIR = os.environ.get("WEASYPRINT_DLL_DIR") or _default_dll_dir()
 
 
 # --------------------------------------------------------------------- helpers
+
+def original_name(path) -> str:
+    """Name the user gave to an uploaded PDF, without the date added to keep it unique
+    (`order__20260714_093000.pdf` -> `order.pdf`)."""
+    return re.sub(r"__\d{8}_\d{6}(?=\.pdf$)", "", Path(path).name)
+
 
 def portable(path):
     """Path as written in a JSON file: relative to the root, with forward

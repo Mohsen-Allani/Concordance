@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api", tags=["analyses"])
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 MISMATCHES = ("mismatch", "missing", "extra")
+DOCUMENT_ORDER = ("PO", "DN", "Invoice")
 
 
 def _safe_stem(name: str) -> str:
@@ -73,15 +74,20 @@ def job_progress(job_id: str, user: User = Depends(current_user)):
 
 # ------------------------------------------------------------- saved analyses
 
+def _in_order(documents) -> list:
+    """PO, DN, Invoice: the database gives no order, and it changes after a revision."""
+    return sorted(documents, key=lambda d: DOCUMENT_ORDER.index(d.document_type))
+
+
 def _overview(a: Analysis) -> dict:
     return {
         "id": a.analysis_id,
-        "file": a.file_name,
+        "file": config.original_name(a.file_name),
         "date": a.created_at.isoformat(timespec="minutes"),
         "status": a.status,
         "pages": a.page_count,
         "confidence": _number(a.confidence),
-        "documents": [d.document_type for d in a.documents],
+        "documents": [d.document_type for d in _in_order(a.documents)],
         "totals": (a.comparison or {}).get("totals"),
         "report": a.report is not None,
     }
@@ -118,7 +124,7 @@ def analysis_detail(analysis_id: int, user: User = Depends(current_user)):
     with new_session() as session:
         a = _own_analysis(session, analysis_id, user)
         details = []
-        for d in a.documents:
+        for d in _in_order(a.documents):
             corrected = (d.validation or {}).get("corrected_document") or {}
             details.append({
                 "type": d.document_type,

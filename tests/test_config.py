@@ -25,3 +25,8 @@ def test_required_variable_missing(monkeypatch):
     monkeypatch.delenv("AN_ABSENT_VARIABLE", raising=False)
     with pytest.raises(config.MissingConfigError, match="AN_ABSENT_VARIABLE"):
         config.require_env("AN_ABSENT_VARIABLE")
+
+
+def test_original_name_of_an_uploaded_file():
+    assert config.original_name("data/uploads/order__20260714_093000.pdf") == "order.pdf"
+    assert config.original_name("samples/native_sample.pdf") == "native_sample.pdf"

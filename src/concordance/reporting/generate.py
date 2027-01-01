@@ -286,7 +286,7 @@ def build_context(summary, comparison, generated=None):
     documents = _documents(summary, comparison, types)
     return {
         "title": "Comparison report",
-        "file": summary.get("pdf", "—"),
+        "file": config.original_name(summary.get("pdf", "—")),
         "generated_at": generated.strftime("%d %B %Y, %H:%M"),
         "verdict": _verdict(comparison),
         "types": types,
