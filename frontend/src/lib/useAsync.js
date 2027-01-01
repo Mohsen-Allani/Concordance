@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/* Chargement d'une ressource : { data, error, loading, reload, setData }. */
+/* Loads a resource: { data, error, loading, reload, setData }. */
 export function useAsync(fn, deps = []) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const alive = useRef(true);

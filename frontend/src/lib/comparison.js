@@ -1,136 +1,132 @@
-/* Lecture du résultat de comparaison L8 (analyse.comparaison).
- *
- * Rien n'est recalculé ici : ces fonctions réorganisent pour l'affichage ce
- * que le moteur a produit. La seule exception est le contrôle croisé des
- * totaux (`checkTotal`), repris tel quel de l'ancienne interface. */
+/* Reads the result of the comparison (analysis.comparison). Nothing is calculated again:
+ * these functions only rearrange the result of the engine for the screen. The one exception
+ * is the cross-check of the totals (`checkTotal`). */
 
 import { DOC, PAIR_OF, TARGET_TYPES } from './status.js';
-import { fmtMoney, fmtQty, fmtRate } from './format.js';
+import { fmtMoney, fmtQty, fmtRate, plural } from './format.js';
 
-export const isBcProduct = (p) => p.cle?.startsWith('BC:');
-export const isOutsideBc = (p) => p.cle?.startsWith('HORS_BC:');
+export const isPoProduct = (p) => p.key?.startsWith('PO:');
+export const isExtraProduct = (p) => p.key?.startsWith('EXTRA:');
 
 export const lineNo = (origin) => (origin === null || origin === undefined ? '—' : origin + 1);
-export const originsOf = (line) => line?.lignes_source || [];
+export const originsOf = (line) => line?.source_lines || [];
 export const lineKey = (type, origins) => `${type}:${origins.join(',')}`;
 
 export function docByType(analysis, type) {
-  return (analysis?.documents_detail || []).find((d) => d.type === type);
+  return (analysis?.document_details || []).find((d) => d.type === type);
 }
 
 export function presentTargets(comparison) {
   return TARGET_TYPES.filter((t) => comparison?.documents?.[t]);
 }
 
-/* Un produit du BC est « rapproché » s'il a au moins une contrepartie. */
+/* A product of the PO is matched if it has at least one counterpart. */
 export function isMatchedProduct(p) {
-  if (!isBcProduct(p)) return false;
-  const pairs = Object.values(p.paires || {});
-  return !(pairs.length && pairs.every((x) => x.statut === 'manquant'));
+  if (!isPoProduct(p)) return false;
+  const pairs = Object.values(p.pairs || {});
+  return !(pairs.length && pairs.every((x) => x.status === 'missing'));
 }
 
-/* Champs en écart par document cible : { BL: Set, Facture: Set }. */
+/* Fields with a mismatch, by document: { PO: Set, DN: Set, Invoice: Set }. */
 export function gapFields(p) {
-  const out = { BC: new Set(), BL: new Set(), Facture: new Set() };
+  const out = { PO: new Set(), DN: new Set(), Invoice: new Set() };
   for (const t of TARGET_TYPES) {
-    for (const ax of p.paires?.[PAIR_OF[t]]?.axes || []) {
-      if (ax.statut === 'écart') {
-        out[t].add(ax.champ);
-        out.BC.add(ax.champ);
+    for (const ax of p.pairs?.[PAIR_OF[t]]?.axes || []) {
+      if (ax.status === 'mismatch') {
+        out[t].add(ax.field);
+        out.PO.add(ax.field);
       }
     }
   }
   return out;
 }
 
-/* Résumé lisible d'un produit : titre + détails (texte brut). */
+/* A product in words: title and details. */
 export function productSummary(p) {
-  const s = p.statut;
-  if (s === 'conforme') return { title: 'Conforme', details: ['Quantités et prix concordants'] };
-  if (s === 'non_comparable') {
-    return { title: 'Non comparable', details: ["Valeurs absentes de l'un des documents"] };
+  const s = p.status;
+  if (s === 'match') return { title: 'Match', details: ['Quantities and prices agree'] };
+  if (s === 'not_comparable') {
+    return { title: 'Not comparable', details: ['Values absent from one of the documents'] };
   }
-  if (s === 'ambigu') {
-    const n = Object.values(p.paires || {}).filter((x) => x.statut === 'ambigu').length;
+  if (s === 'ambiguous') {
+    const n = Object.values(p.pairs || {}).filter((x) => x.status === 'ambiguous').length;
     return {
-      title: 'Rapprochement à trancher',
-      details: [n > 1 ? 'Deux rapprochements non tranchés' : 'Plusieurs lignes candidates'],
+      title: 'Match to settle',
+      details: [n > 1 ? 'Two matches to settle' : 'Several candidate lines'],
     };
   }
-  if (s === 'en_trop') {
-    const details = Object.keys(p.lignes || {}).map((t) => {
-      const msg = p.paires?.[PAIR_OF[t]]?.message || '';
-      return msg.includes('détachée')
-        ? `${DOC[t].tag} : détachée par l'opérateur`
-        : `${DOC[t].tag} : présente, absente du BC`;
+  if (s === 'extra') {
+    const details = Object.keys(p.lines || {}).map((t) => {
+      return p.pairs?.[PAIR_OF[t]]?.detached ? `${DOC[t].tag}: detached by the operator` :
+      `${DOC[t].tag}: not on the PO`;
     });
-    return { title: 'Hors commande', details };
+    return { title: 'Not ordered', details };
   }
 
   const details = [];
-  let title = 'Écart';
+  let title = 'Mismatch';
   for (const t of TARGET_TYPES) {
-    const pair = p.paires?.[PAIR_OF[t]];
+    const pair = p.pairs?.[PAIR_OF[t]];
     if (!pair) continue;
-    if (pair.statut === 'manquant') {
-      details.push(t === 'BL' ? 'Non livré' : 'Non facturé');
-      if (title === 'Écart') title = t === 'BL' ? 'Non livré' : 'Non facturé';
+    if (pair.status === 'missing') {
+      details.push(t === 'DN' ? 'Not delivered' : 'Not invoiced');
+      if (title === 'Mismatch') title = t === 'DN' ? 'Not delivered' : 'Not invoiced';
       continue;
     }
     for (const ax of pair.axes || []) {
-      if (ax.statut !== 'écart') continue;
-      const n = parseFloat(ax.ecart_signe);
+      if (ax.status !== 'mismatch') continue;
+      const n = parseFloat(ax.signed_gap);
       const sign = n > 0 ? '+' : '−';
       const abs = Math.abs(n);
       const tag = DOC[t].tag;
-      if (ax.champ === 'quantite') {
-        title = 'Écart de quantité';
+      if (ax.field === 'quantity') {
+        title = 'Quantity mismatch';
         details.push(
-          `${tag} : ${fmtQty(ax.valeurComparee)} sur ${fmtQty(ax.valeurReference)} (${sign}${fmtQty(String(abs))})`,
+          `${tag}: ${fmtQty(ax.compared_value)} of ${fmtQty(ax.reference_value)} (${sign}${fmtQty(String(abs))})`,
         );
-      } else if (ax.champ === 'prixUnitaireHT') {
-        title = 'Écart de prix';
-        details.push(`${tag} : ${sign}${fmtMoney(abs)} par unité`);
-      } else if (ax.champ === 'montantHT') {
-        if (title === 'Écart') title = 'Écart de montant';
-        details.push(`${tag} : montant ${sign}${fmtMoney(abs)}`);
-      } else if (ax.champ === 'tauxRemise') {
-        if (title === 'Écart') title = 'Écart de remise';
-        details.push(`${tag} : remise ${fmtRate(ax.valeurComparee)} % au lieu de ${fmtRate(ax.valeurReference)} %`);
+      } else if (ax.field === 'unitPrice') {
+        title = 'Price mismatch';
+        details.push(`${tag}: ${sign}${fmtMoney(abs)} per unit`);
+      } else if (ax.field === 'amount') {
+        if (title === 'Mismatch') title = 'Amount mismatch';
+        details.push(`${tag}: amount ${sign}${fmtMoney(abs)}`);
+      } else if (ax.field === 'discountRate') {
+        if (title === 'Mismatch') title = 'Discount mismatch';
+        details.push(`${tag}: discount ${fmtRate(ax.compared_value)}% instead of ${fmtRate(ax.reference_value)}%`);
       }
     }
   }
-  return { title, details: details.length ? details : ['Écart détecté'] };
+  return { title, details: details.length ? details : ['Mismatch found'] };
 }
 
-export function statusCounts(produits = []) {
-  const out = { conforme: 0, 'écart': 0, manquant: 0, en_trop: 0, ambigu: 0, non_comparable: 0 };
-  for (const p of produits) if (p.statut in out) out[p.statut] += 1;
+export function statusCounts(products = []) {
+  const out = { match: 0, 'mismatch': 0, missing: 0, extra: 0, ambiguous: 0, not_comparable: 0 };
+  for (const p of products) if (p.status in out) out[p.status] += 1;
   return out;
 }
 
-/* Lignes du BC, pour les listes « affecter à… ». */
-export function bcLineOptions(comparison) {
-  return (comparison?.produits || [])
-    .filter(isBcProduct)
+/* Lines of the PO, for the "assign to…" lists. */
+export function poLineOptions(comparison) {
+  return (comparison?.products || [])
+    .filter(isPoProduct)
     .map((p) => {
-      const l = p.lignes.BC;
+      const l = p.lines.PO;
       const origins = originsOf(l);
       return {
         origin: origins[0],
         origins,
         line: l,
-        statut: p.statut,
-        label: `BC · ligne ${lineNo(origins[0])} — ${l.reference || 'sans réf.'} · ${l.designation || ''}`,
+        status: p.status,
+        label: `PO line ${lineNo(origins[0])}: ${l.reference || 'no ref.'} · ${l.description || ''}`,
       };
     })
     .filter((o) => o.origin !== undefined)
     .sort((a, b) => a.origin - b.origin);
 }
 
-/* Toutes les lignes d'un document, reconstituées depuis la comparaison :
- * lignes rapprochées, lignes hors BC et candidats d'ambiguïté. Chaque ligne
- * porte son contexte (avec quoi elle est rapprochée, et comment). */
+/* All the lines of a document, read from the comparison: matched lines, lines not on the PO
+ * and candidates of an ambiguity. Each line has its context (what it is matched with, and
+ * how). */
 export function documentLines(comparison, type) {
   const out = new Map();
   const add = (line, context) => {
@@ -142,40 +138,39 @@ export function documentLines(comparison, type) {
     }
   };
 
-  for (const p of comparison?.produits || []) {
-    const l = p.lignes?.[type];
+  for (const p of comparison?.products || []) {
+    const l = p.lines?.[type];
     if (!l) continue;
-    if (type === 'BC') {
-      add(l, { kind: 'bc', statut: p.statut, productKey: p.cle });
-    } else if (isBcProduct(p)) {
-      const pair = p.paires?.[PAIR_OF[type]] || {};
+    if (type === 'PO') {
+      add(l, { kind: 'po', status: p.status, productKey: p.key });
+    } else if (isPoProduct(p)) {
+      const pair = p.pairs?.[PAIR_OF[type]] || {};
       add(l, {
         kind: 'matched',
-        statut: pair.statut,
-        productKey: p.cle,
-        bcOrigin: originsOf(p.lignes.BC)[0],
-        bcLine: p.lignes.BC,
+        status: pair.status,
+        productKey: p.key,
+        poOrigin: originsOf(p.lines.PO)[0],
+        poLine: p.lines.PO,
       });
     } else {
-      const msg = p.paires?.[PAIR_OF[type]]?.message || '';
       add(l, {
-        kind: msg.includes('détachée') ? 'detached' : 'extra',
-        statut: 'en_trop',
-        productKey: p.cle,
+        kind: p.pairs?.[PAIR_OF[type]]?.detached ? 'detached' : 'extra',
+        status: 'extra',
+        productKey: p.key,
       });
     }
   }
 
-  if (type !== 'BC') {
-    for (const amb of comparison?.ambiguites || []) {
-      if (amb.paire !== PAIR_OF[type]) continue;
-      for (const cand of amb.candidats || []) {
+  if (type !== 'PO') {
+    for (const amb of comparison?.ambiguities || []) {
+      if (amb.pair !== PAIR_OF[type]) continue;
+      for (const cand of amb.candidates || []) {
         if (out.has(lineKey(type, originsOf(cand)))) continue;
         add(cand, {
           kind: 'ambiguous',
-          statut: 'ambigu',
-          bcOrigin: originsOf(amb)[0],
-          bcLabel: amb.reference,
+          status: 'ambiguous',
+          poOrigin: originsOf(amb)[0],
+          poLabel: amb.reference,
         });
       }
     }
@@ -184,62 +179,62 @@ export function documentLines(comparison, type) {
   return [...out.values()].sort((a, b) => (a.origins[0] ?? 1e9) - (b.origins[0] ?? 1e9));
 }
 
-/* Lignes à traiter : BC non rapprochées, lignes hors BC, candidats d'ambiguïté. */
+/* Lines to handle: PO lines without a match, lines not on the PO, candidates of an ambiguity. */
 export function looseItems(comparison) {
   const items = [];
-  for (const p of comparison?.produits || []) {
-    if (isBcProduct(p) && !isMatchedProduct(p)) {
-      const reasons = Object.keys(p.paires || {}).map((k) => (k === 'BC↔BL' ? 'Non livrée' : 'Non facturée'));
-      items.push({ type: 'BC', line: p.lignes.BC, reason: reasons.join(' · '), tone: 'err' });
+  for (const p of comparison?.products || []) {
+    if (isPoProduct(p) && !isMatchedProduct(p)) {
+      const reasons = Object.keys(p.pairs || {}).map((k) => (k === 'PO↔DN' ? 'Not delivered' : 'Not invoiced'));
+      items.push({ type: 'PO', line: p.lines.PO, reason: reasons.join(' · '), tone: 'err' });
     }
-    if (isOutsideBc(p)) {
-      for (const [t, l] of Object.entries(p.lignes || {})) {
-        const detached = (p.paires?.[PAIR_OF[t]]?.message || '').includes('détachée');
+    if (isExtraProduct(p)) {
+      for (const [t, l] of Object.entries(p.lines || {})) {
+        const detached = Boolean(p.pairs?.[PAIR_OF[t]]?.detached);
         items.push({
           type: t,
           line: l,
-          reason: detached ? "Détachée par l'opérateur" : 'Absente du BC',
+          reason: detached ? 'Detached by the operator' : 'Not on the PO',
           tone: detached ? 'edit' : 'err',
         });
       }
     }
   }
-  for (const amb of comparison?.ambiguites || []) {
-    if (!amb.paire.startsWith('BC↔')) continue;
-    const t = amb.paire.split('↔')[1];
-    for (const cand of amb.candidats || []) {
+  for (const amb of comparison?.ambiguities || []) {
+    if (!amb.pair.startsWith('PO↔')) continue;
+    const t = amb.pair.split('↔')[1];
+    for (const cand of amb.candidates || []) {
       items.push({
         type: t,
         line: cand,
-        reason: `Candidate pour BC ligne ${lineNo(originsOf(amb)[0])}`,
+        reason: `Candidate for PO line ${lineNo(originsOf(amb)[0])}`,
         tone: 'warn',
-        suggestedBc: originsOf(amb)[0],
+        suggestedPo: originsOf(amb)[0],
       });
     }
   }
-  // une même ligne peut être signalée deux fois : on garde l'entrée la plus utile
+  // the same line can be reported twice: the most useful entry is kept
   const seen = new Map();
   for (const it of items) {
     const key = lineKey(it.type, originsOf(it.line));
     const prev = seen.get(key);
-    if (!prev || (prev.suggestedBc === undefined && it.suggestedBc !== undefined)) {
+    if (!prev || (prev.suggestedPo === undefined && it.suggestedPo !== undefined)) {
       seen.set(key, { ...it, key, origins: originsOf(it.line) });
     }
   }
   return [...seen.values()];
 }
 
-/* ----------------------------------------------------------- totaux */
+/* ----------------------------------------------------------- totals */
 
 export const TOTAL_FIELDS = [
-  ['totalHT', 'Total HT', 'money'],
-  ['remiseTotale', 'Remise totale', 'money'],
-  ['netHT', 'Net HT', 'money'],
-  ['tauxTVA', 'Taux de TVA (%)', 'rate'],
-  ['montantTVA', 'Montant TVA', 'money'],
-  ['timbreFiscal', 'Timbre fiscal', 'money'],
-  ['totalTTC', 'Total TTC', 'money'],
-  ['netAPayer', 'Net à payer', 'money'],
+  ['subtotal', 'Subtotal', 'money'],
+  ['totalDiscount', 'Discount', 'money'],
+  ['netSubtotal', 'Net subtotal', 'money'],
+  ['vatRate', 'VAT rate (%)', 'rate'],
+  ['vatAmount', 'VAT', 'money'],
+  ['stampDuty', 'Stamp duty', 'money'],
+  ['totalInclTax', 'Total incl. tax', 'money'],
+  ['amountDue', 'Amount due', 'money'],
 ];
 
 function decCount(v) {
@@ -248,15 +243,15 @@ function decCount(v) {
   return i < 0 ? 0 : s.length - i - 1;
 }
 
-/* Contrôle croisé d'un total entre documents. Le BC fait référence quand il
- * porte le champ ; tolérance dérivée de la précision d'affichage la plus
- * grossière, plancher relatif de 0,05 % (mêmes règles que l'ancienne interface). */
+/* Cross-check of one total between the documents. The PO is the reference when it has the
+ * field. The tolerance comes from the coarsest printed precision, with a floor of 0.05% on
+ * amounts (same rules as the PDF report). */
 export function checkTotal(field, kind, docs) {
   const vals = docs
-    .map(({ type, doc }) => ({ type, raw: doc?.totaux?.[field] }))
+    .map(({ type, doc }) => ({ type, raw: doc?.totals?.[field] }))
     .filter((x) => x.raw !== null && x.raw !== undefined && String(x.raw).trim() !== '');
-  if (vals.length < 2) return { tone: 'muted', label: 'Non comparé' };
-  const ref = vals.find((x) => x.type === 'BC') || vals[0];
+  if (vals.length < 2) return { tone: 'muted', label: 'Not compared' };
+  const ref = vals.find((x) => x.type === 'PO') || vals[0];
   const refN = parseFloat(ref.raw);
   const quantum = 10 ** -Math.min(...vals.map((x) => decCount(x.raw)));
   const tol = kind === 'rate' ? quantum : Math.max(quantum, Math.abs(refN) * 0.0005);
@@ -266,52 +261,52 @@ export function checkTotal(field, kind, docs) {
     const delta = parseFloat(x.raw) - refN;
     if (Math.abs(delta) > tol && Math.abs(delta) > Math.abs(worst)) worst = delta;
   }
-  if (worst === 0) return { tone: 'ok', label: 'Conforme' };
+  if (worst === 0) return { tone: 'ok', label: 'Match' };
   const sign = worst > 0 ? '+' : '−';
   const abs = kind === 'rate' ? fmtRate(Math.abs(worst).toFixed(4)) : fmtMoney(Math.abs(worst));
-  return { tone: 'err', label: `Écart ${sign}${abs}` };
+  return { tone: 'err', label: `${sign}${abs}` };
 }
 
-/* Écart net facturé / commandé, sur les lignes rapprochées. */
+/* Net gap invoiced / ordered, on the matched lines. */
 export function invoiceGap(comparison) {
   let delta = 0;
   let notInvoiced = 0;
   let hasInvoice = false;
-  for (const p of comparison?.produits || []) {
-    const pair = p.paires?.['BC↔Facture'];
+  for (const p of comparison?.products || []) {
+    const pair = p.pairs?.['PO↔Invoice'];
     if (!pair) continue;
     hasInvoice = true;
-    if (pair.statut === 'manquant') notInvoiced += parseFloat(p.lignes.BC?.montantHT) || 0;
+    if (pair.status === 'missing') notInvoiced += parseFloat(p.lines.PO?.amount) || 0;
     for (const ax of pair.axes || []) {
-      if (ax.champ === 'montantHT' && ax.statut === 'écart') delta += parseFloat(ax.ecart_signe) || 0;
+      if (ax.field === 'amount' && ax.status === 'mismatch') delta += parseFloat(ax.signed_gap) || 0;
     }
   }
   return { hasInvoice, delta, notInvoiced };
 }
 
-/* Verdict global d'une analyse (même logique que le rapport PDF). */
+/* Overall verdict of an analysis (same logic as the PDF report). */
 export function globalVerdict(analysis) {
-  const c = analysis?.comparaison;
-  if (analysis?.statut === 'hors périmètre') {
-    return { tone: 'muted', title: 'Document hors périmètre', text: 'Le PDF ne contient pas un jeu BC + BL et/ou Facture exploitable.' };
+  const c = analysis?.comparison;
+  if (analysis?.status === 'out_of_scope') {
+    return { tone: 'muted', title: 'Document out of scope', text: 'The PDF does not hold a purchase order with a delivery note or an invoice.' };
   }
-  if (!c || c.statut === 'impossible') {
-    return { tone: 'err', title: 'Comparaison impossible', text: c?.message || 'Aucune comparaison disponible.' };
+  if (!c || c.status === 'impossible') {
+    return { tone: 'err', title: 'Comparison impossible', text: c?.message || 'No comparison available.' };
   }
-  const t = c.totaux || {};
-  if (t.ambigus) {
+  const t = c.totals || {};
+  if (t.ambiguous) {
     return {
       tone: 'warn',
-      title: 'Révision requise',
-      text: `${t.ambigus} rapprochement${t.ambigus > 1 ? 's' : ''} à trancher avant de conclure.`,
+      title: 'Review needed',
+      text: `${plural(t.ambiguous, 'match', 'matches')} to settle before a conclusion.`,
     };
   }
-  if (t.ecarts) {
+  if (t.mismatches) {
     return {
       tone: 'err',
-      title: `${t.ecarts} écart${t.ecarts > 1 ? 's' : ''} détecté${t.ecarts > 1 ? 's' : ''}`,
-      text: `${t.conformes} produit${t.conformes > 1 ? 's' : ''} conforme${t.conformes > 1 ? 's' : ''} sur ${t.produits}.`,
+      title: `${plural(t.mismatches, 'mismatch', 'mismatches')} found`,
+      text: `${t.matches} of ${plural(t.products, 'product')} match.`,
     };
   }
-  return { tone: 'ok', title: 'Documents concordants', text: `Les ${t.produits} produits concordent entre les documents.` };
+  return { tone: 'ok', title: 'The documents agree', text: `${plural(t.products, 'product')} checked, no mismatch.` };
 }

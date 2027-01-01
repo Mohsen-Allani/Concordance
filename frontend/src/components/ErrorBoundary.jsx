@@ -1,8 +1,7 @@
 import { Component } from 'react';
 import { AlertOctagon, Home, RotateCw } from 'lucide-react';
 
-/* Filet de sécurité : une erreur d'affichage montre un message clair
- * au lieu d'une page blanche. Réinitialisé à chaque changement de page. */
+/* A display error shows a clear message instead of a blank page. Reset on each page change. */
 export default class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -14,7 +13,7 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    console.error('Erreur d’affichage :', error, info?.componentStack);
+    console.error('Display error:', error, info?.componentStack);
   }
 
   componentDidUpdate(prev) {
@@ -31,15 +30,15 @@ export default class ErrorBoundary extends Component {
           <span className="crash-icon">
             <AlertOctagon size={26} />
           </span>
-          <h1>Cette page n’a pas pu s’afficher</h1>
-          <p>Une erreur inattendue s’est produite dans l’interface. Vos données ne sont pas affectées.</p>
+          <h1>This page could not be displayed</h1>
+          <p>Something went wrong in the interface. Your data is not affected.</p>
           <code>{String(this.state.error?.message || this.state.error)}</code>
           <div className="crash-actions">
             <button className="btn btn-secondary btn-md" onClick={() => (window.location.href = '/')}>
-              <Home size={16} /> Accueil
+              <Home size={16} /> Home
             </button>
             <button className="btn btn-primary btn-md" onClick={() => window.location.reload()}>
-              <RotateCw size={16} /> Recharger la page
+              <RotateCw size={16} /> Reload the page
             </button>
           </div>
         </div>

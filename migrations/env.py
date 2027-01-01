@@ -1,5 +1,5 @@
-"""Environnement Alembic : l'URL vient de DATABASE_URL, le schéma cible des
-modèles SQLAlchemy de concordance.db."""
+"""Alembic environment: the URL comes from DATABASE_URL, the target schema from the
+SQLAlchemy models of concordance.db."""
 
 from logging.config import fileConfig
 
@@ -16,14 +16,13 @@ if alembic_config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# `%` est un caractère spécial pour le ConfigParser d'Alembic : il doit être
-# doublé, faute de quoi un mot de passe encodé (%40, %2F...) fait échouer
-# la migration.
+# `%` is special for Alembic's ConfigParser: it must be doubled, otherwise an encoded
+# password (%40, %2F...) makes the migration fail.
 alembic_config.set_main_option("sqlalchemy.url", database_url().replace("%", "%%"))
 
 
 def run_migrations_offline() -> None:
-    """Mode « offline » : émet le SQL sans se connecter à la base."""
+    """Offline mode: write the SQL without connecting to the database."""
     context.configure(
         url=alembic_config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
@@ -35,7 +34,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    """Mode « online » : applique les migrations sur la base."""
+    """Online mode: apply the migrations to the database."""
     connectable = engine_from_config(
         alembic_config.get_section(alembic_config.config_ini_section, {}),
         prefix="sqlalchemy.",

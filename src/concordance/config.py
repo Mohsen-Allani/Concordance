@@ -1,13 +1,11 @@
-"""Configuration centrale du projet.
+"""Central configuration.
 
-Tout ce qui varie d'une machine à l'autre passe par des variables
-d'environnement, lues dans l'environnement du processus ou dans un fichier
-`.env` placé à la racine du projet (voir `.env.example`). Aucune valeur
-sensible n'est codée en dur.
+Everything that changes from one machine to another is an environment variable,
+read from the process environment or from a `.env` file at the project root (see
+`.env.example`). No sensitive value is written in the code.
 
-Les chemins sont ancrés sur la racine du projet, et non sur le répertoire
-courant : le pipeline se comporte de la même façon quel que soit l'endroit
-d'où il est lancé (BNF5).
+Paths start from the project root, not from the current directory: the pipeline
+behaves the same wherever it is started.
 """
 
 import os
@@ -19,14 +17,14 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 
 
 class MissingConfigError(RuntimeError):
-    """Variable d'environnement obligatoire absente. Le message est destiné
-    à l'utilisateur : il dit quoi renseigner et où."""
+    """A required environment variable is missing. The message is for the user:
+    it says what to set and where."""
 
 
 def _find_root() -> Path:
-    """Racine du projet : CONCORDANCE_ROOT si défini, sinon le dépôt source
-    (dossier contenant pyproject.toml), sinon le répertoire courant (cas d'une
-    installation non éditable)."""
+    """Project root: CONCORDANCE_ROOT if set, otherwise the source repository
+    (the folder holding pyproject.toml), otherwise the current directory (the
+    case of a non-editable install)."""
     forced = os.environ.get("CONCORDANCE_ROOT")
     if forced:
         return Path(forced).resolve()
@@ -38,44 +36,43 @@ def _find_root() -> Path:
 
 ROOT = _find_root()
 
-# Le .env de la racine d'abord (indépendant du terminal), puis celui que
-# trouve une recherche depuis le répertoire courant. Une variable déjà
-# présente dans l'environnement n'est jamais écrasée.
+# The .env of the root first, then the one found from the current directory. A
+# variable already set in the environment is never overwritten.
 load_dotenv(ROOT / ".env")
 load_dotenv(find_dotenv(usecwd=True))
 
-# --------------------------------------------------------------------- chemins
+# ----------------------------------------------------------------------- paths
 
 SAMPLES_DIR = ROOT / "samples"
 DATA_DIR = Path(os.environ.get("CONCORDANCE_DATA_DIR") or ROOT / "data")
-OUTPUTS_DIR = DATA_DIR / "outputs"     # artefacts de chaque analyse (JSON, pages, rapport)
-UPLOADS_DIR = DATA_DIR / "uploads"     # PDF déposés via l'interface web (BF2)
-SCHEMAS_DIR = PACKAGE_DIR / "schemas"  # schémas JSON transmis au Vision-LLM (L5)
+OUTPUTS_DIR = DATA_DIR / "outputs"     # files of each analysis (JSON, pages, report)
+UPLOADS_DIR = DATA_DIR / "uploads"     # PDFs uploaded through the web application
+SCHEMAS_DIR = PACKAGE_DIR / "schemas"  # JSON schemas sent to the model (L5)
 
 SCHEMAS = {
-    "BC": SCHEMAS_DIR / "bc_schema.json",
-    "BL": SCHEMAS_DIR / "bl_schema.json",
-    "Facture": SCHEMAS_DIR / "facture_schema.json",
+    "PO": SCHEMAS_DIR / "po_schema.json",
+    "DN": SCHEMAS_DIR / "dn_schema.json",
+    "Invoice": SCHEMAS_DIR / "invoice_schema.json",
 }
 
-# ----------------------------------------------------------------------- modèle
+# ----------------------------------------------------------------------- model
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
 RENDER_DPI = 300
-TEXT_THRESHOLD = 20   # en deçà, la page est traitée comme scannée
+TEXT_THRESHOLD = 20   # below this many characters, the page is treated as a scan
 
-# Veto sémantique en L8 : actif si sentence-transformers est installé, ignoré
-# silencieusement sinon. Il ne s'exerce qu'au niveau texte, jamais contre un code.
+# Semantic veto in L8: active if sentence-transformers is installed, silently
+# ignored otherwise. It only applies to text similarity, never against a code.
 SEMANTIC_VETO = os.environ.get("CONCORDANCE_SEMANTIC_VETO", "1").lower() not in (
     "0", "false", "no", "off")
 
-# -------------------------------------------------------------------- rapport
+# ---------------------------------------------------------------------- report
 
-# L9 : WeasyPrint s'appuie sur Pango, une bibliothèque système absente de pip.
-# Linux et macOS la trouvent seuls. Sous Windows, elle est fournie par MSYS2 et
-# n'est pas dans le PATH : renseigner WEASYPRINT_DLL_DIR dans .env, ou laisser
-# la détection ci-dessous trouver l'installation MSYS2 par défaut.
+# WeasyPrint (L9) needs Pango, a system library that pip does not install. Linux
+# and macOS find it on their own. On Windows it comes with MSYS2 and is not in the
+# PATH: set WEASYPRINT_DLL_DIR in .env, or let the function below find the
+# default MSYS2 folder.
 
 
 def _default_dll_dir() -> str | None:
@@ -89,12 +86,11 @@ def _default_dll_dir() -> str | None:
 WEASYPRINT_DLL_DIR = os.environ.get("WEASYPRINT_DLL_DIR") or _default_dll_dir()
 
 
-# ------------------------------------------------------------------- utilitaires
+# --------------------------------------------------------------------- helpers
 
 def portable(path):
-    """Chemin tel qu'il doit être écrit dans un JSON : relatif à la racine et
-    en séparateurs POSIX, afin qu'un rapport produit sous Windows reste lisible
-    et rejouable ailleurs."""
+    """Path as written in a JSON file: relative to the root, with forward
+    slashes, so that a result produced on Windows can be read elsewhere."""
     p = Path(path)
     p = p if p.is_absolute() else (ROOT / p)
     try:
@@ -104,10 +100,10 @@ def portable(path):
 
 
 def require_env(name: str, hint: str = "") -> str:
-    """Valeur d'une variable d'environnement obligatoire, ou erreur explicite."""
+    """Value of a required environment variable, or an explicit error."""
     value = os.environ.get(name)
     if not value:
-        raise MissingConfigError(f"Définir {name} dans .env ou dans l'environnement"
+        raise MissingConfigError(f"Set {name} in .env or in the environment"
                                  + (f" ({hint})" if hint else ""))
     return value
 

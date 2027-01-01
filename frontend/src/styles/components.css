@@ -159,9 +159,9 @@
 }
 .doctag-md { font-size: 0.74rem; padding: 2px 8px; }
 .doctag-sm { font-size: 0.67rem; padding: 1px 6px; }
-.doctag-bc { background: var(--doc-bc); }
-.doctag-bl { background: var(--doc-bl); }
-.doctag-fa { background: var(--doc-fa); }
+.doctag-po { background: var(--doc-bc); }
+.doctag-dn { background: var(--doc-bl); }
+.doctag-inv { background: var(--doc-fa); }
 .docset {
   display: inline-flex;
   gap: 4px;
@@ -657,7 +657,7 @@
 .table-hover tbody tr:hover { background: var(--primary-soft); }
 .table-compact td,
 .table-compact th { padding: 8px 12px; }
-/* Synthèse par paire : tableau dans une colonne étroite, cellules resserrées. */
+/* Summary by pair: a table in a narrow column, with tighter cells. */
 .table-pairs td,
 .table-pairs th { padding: 8px; letter-spacing: 0.02em; }
 .th-sort button {
@@ -682,9 +682,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cell-designation { min-width: 200px; }
-.cell-designation > span:first-child { margin-right: 6px; }
-.cell-designation .badge {
+.cell-description { min-width: 200px; }
+.cell-description > span:first-child { margin-right: 6px; }
+.cell-description .badge {
   margin-right: 4px;
   font-size: 0.68rem;
   padding: 0 7px;

@@ -1,15 +1,15 @@
-"""Projection des documents validés en lignes canoniques comparables.
+"""Validated documents -> canonical lines that can be compared.
 
-Les trois types de documents n'ont pas les mêmes champs : un BL ne porte
-généralement pas de prix, une facture porte une TVA par ligne. Plutôt que de
-tester le type du document dans chaque comparaison, chaque ligne est projetée
-dans une structure unique où un champ absent vaut None. La comparaison est
-ensuite pilotée par la présence des champs, jamais par le type du document.
+The three types of documents do not have the same fields: a DN usually has no
+price, an invoice has a VAT rate per line. Instead of testing the type of the
+document in every comparison, each line is turned into one common structure where
+an absent field is None. The comparison then depends on which fields are present,
+never on the type of the document.
 
-Rien n'est jamais supprimé d'une désignation : les codes et spécifications
-qu'elle contient sont recopiés dans les clés candidates. Une clé surnuméraire
-est sans effet — elle ne rencontrera aucune contrepartie — tandis qu'une
-suppression détruirait une information qui n'existe nulle part ailleurs.
+Nothing is ever removed from a description: the codes and specifications it holds
+are copied into the candidate keys. One key too many has no effect, since it will
+meet no counterpart, while a removal would destroy information that exists nowhere
+else.
 """
 
 import re
@@ -17,13 +17,13 @@ import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
-# Séparateurs de dimension unifiés : 4.8X16, 4,8*16 et 4.8×16 désignent le même
-# article selon le fournisseur qui l'imprime.
+# One form for the dimension separators: 4.8X16, 4,8*16 and 4.8×16 are the same
+# item, depending on the supplier who prints it.
 _DIM = {"×": "*", "X": "*", "·": "."}
 
-# Unités connues ramenées à une forme unique. Une unité inconnue est conservée
-# telle quelle plutôt que devinée ; ML n'est volontairement pas mappé, il
-# désigne aussi bien le millilitre que le mètre linéaire.
+# Known units, in French and English, brought to one form. An unknown unit is kept
+# as it is rather than guessed. ML is left out on purpose: it means millilitre as
+# often as linear metre.
 _UNITS = {
     "PC": "PCE", "PCE": "PCE", "PCS": "PCE", "PIECE": "PCE", "PIECES": "PCE",
     "U": "PCE", "UN": "PCE", "UNITE": "PCE", "UNITES": "PCE", "EA": "PCE",
@@ -38,16 +38,16 @@ _UNITS = {
 
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9./*+\-]*")
 
-# Étiquettes qui précèdent un code sans en faire partie : « REF 2110160 »
-# désigne le code 2110160. Sans ce retrait, la suppression des espaces
-# souderait l'étiquette au code (REF2110160) et la clé ne rencontrerait
-# jamais sa contrepartie. Le retrait exige un séparateur après l'étiquette :
-# « REFA123 » n'est pas touché, rien ne prouve que REF y soit une étiquette.
+# Labels that come before a code without being part of it: "REF 2110160" means the
+# code 2110160. Without this, removing the spaces would glue the label to the code
+# (REF2110160) and the key would never meet its counterpart. A separator is
+# required after the label: "REFA123" is left alone, nothing proves that REF is a
+# label there.
 _NOISE_LABEL = re.compile(r"^(?:REF|SPEC|NO?|NUM)[\s.:°#-]+", re.IGNORECASE)
 
 
 def strip_label(value):
-    """Retire une étiquette de tête (« ref », « n° »...) d'un code déclaré."""
+    """Remove a leading label ("ref", "no."...) from a declared code."""
     if value is None:
         return None
     return _NOISE_LABEL.sub("", str(value).strip()) or None
@@ -59,24 +59,22 @@ def _deaccent(text):
 
 
 def normalize_key(value):
-    """Forme canonique d'un code : casse, accents, séparateurs et zéros de tête
-    neutralisés, afin que « ref 81105 TN » et « 81105TN » coïncident."""
+    """Canonical form of a code. Case, accents, separators and leading zeros are
+    neutralised, so that "ref 81105 TN" and "81105TN" are the same."""
     if value is None:
         return None
     text = _deaccent(str(value)).upper()
     for src, dst in _DIM.items():
         text = text.replace(src, dst)
-    text = text.replace("X", "*")
     text = re.sub(r"[\s_,]+", "", text)
     text = re.sub(r"^0+(?=\d)", "", text)
     return text or None
 
 
 def normalize_identifier(value):
-    """Forme canonique d'un identifiant administratif (matricule fiscal, numéro
-    de pièce). Toute ponctuation est retirée : « 31320K/A/M000 » et
-    « 31320K/A/M/000 » désignent le même contribuable, et l'emplacement des
-    barres varie d'un document à l'autre."""
+    """Canonical form of an official identifier (tax number, document number). All
+    punctuation is removed: "31320K/A/M000" and "31320K/A/M/000" are the same
+    taxpayer, and the place of the slashes changes from one document to another."""
     if value is None:
         return None
     text = re.sub(r"[^A-Z0-9]+", "", _deaccent(str(value)).upper())
@@ -91,9 +89,9 @@ def normalize_unit(value):
     return _UNITS.get(text, text) or None
 
 
-def normalize_designation(value):
-    """Désignation ramenée à une suite de mots comparables. Le texte d'origine
-    est conservé intact dans la ligne canonique ; ceci n'en est qu'un index."""
+def normalize_description(value):
+    """Description reduced to a sequence of comparable words. The original text
+    stays untouched in the canonical line; this is only an index of it."""
     if value is None:
         return ""
     text = _deaccent(str(value)).upper()
@@ -104,9 +102,9 @@ def normalize_designation(value):
 
 
 def _is_candidate_code(token):
-    """Un fragment de désignation susceptible d'être un code ou une
-    spécification, donc de servir de pont entre deux documents. Les nombres
-    courts sont écartés : « 100 » se rencontre partout et n'identifie rien."""
+    """A piece of description that may be a code or a specification, and so link
+    two documents. Short numbers are left out: "100" is found everywhere and
+    identifies nothing."""
     if len(token) < 3 or not any(c.isdigit() for c in token):
         return False
     if token.isdigit() and len(token) < 4:
@@ -114,10 +112,10 @@ def _is_candidate_code(token):
     return True
 
 
-def extract_codes(designation):
-    """Codes et spécifications candidats trouvés dans une désignation."""
+def extract_codes(description):
+    """Candidate codes and specifications found in a description."""
     found = []
-    for raw in _TOKEN.findall(normalize_designation(designation)):
+    for raw in _TOKEN.findall(normalize_description(description)):
         key = normalize_key(raw)
         if key and _is_candidate_code(key) and key not in found:
             found.append(key)
@@ -125,64 +123,63 @@ def extract_codes(designation):
 
 
 @dataclass
-class LigneCanonique:
-    type_document: str
-    indices: tuple = ()                  # lignes d'origine, plusieurs si fusion
-    reference: str = None                # référence lue, non normalisée
-    cles: frozenset = frozenset()        # références normalisées, pont exact
-    ponts: frozenset = frozenset()       # codes trouvés dans la désignation
-    designation: str = ""
-    designation_norm: str = ""
-    unite: str = None
-    unite_norm: str = None
-    quantite: Decimal = None
-    prixUnitaireHT: Decimal = None
-    tauxRemise: Decimal = None
-    montantHT: Decimal = None
-    fusionnee: bool = False
+class CanonicalLine:
+    document_type: str
+    indices: tuple = ()                  # original lines, several after a merge
+    reference: str = None                # reference as read, not normalised
+    keys: frozenset = frozenset()        # normalised references, exact link
+    bridges: frozenset = frozenset()     # codes found in the description
+    description: str = ""
+    description_norm: str = ""
+    unit: str = None
+    unit_norm: str = None
+    quantity: Decimal = None
+    unitPrice: Decimal = None
+    discountRate: Decimal = None
+    amount: Decimal = None
+    merged: bool = False
 
     @property
     def codes(self):
-        """Tous les codes portés par la ligne, référence et désignation."""
-        return set(self.cles) | set(self.ponts)
+        """Every code of the line, from its reference and its description."""
+        return set(self.keys) | set(self.bridges)
 
     @property
     def haystack(self):
-        """Texte dans lequel un code venu de l'autre document est recherché.
+        """Text in which a code of the other document is searched.
 
-        Les espaces sont retirés et les codes concaténés : « 4 MM » et « 4MM »
-        deviennent alors la même chaîne, et « 12*40 » se retrouve dans
-        « M12*40 ». La variabilité de frappe d'un fournisseur à l'autre porte
-        presque toujours sur un espace ou un préfixe.
+        Spaces are removed and the codes joined: "4 MM" and "4MM" become the same
+        string, and "12*40" is found in "M12*40". Differences of typing from one
+        supplier to another are almost always a space or a prefix.
         """
-        return (self.designation_norm.replace(" ", "")
+        return (self.description_norm.replace(" ", "")
                 + "|" + "|".join(sorted(self.codes)))
 
-    def libelle(self):
-        return self.reference or self.designation or f"ligne {self.indices}"
+    def label(self):
+        return self.reference or self.description or f"line {self.indices}"
 
 
 def _to_line(doc_type, index, raw):
-    declared = raw.get("referencesDansDesignation") or []
-    ponts = {normalize_key(strip_label(r)) for r in declared}
-    ponts.discard(None)
-    ponts |= set(extract_codes(raw.get("designation")))
-    cle = normalize_key(strip_label(raw.get("reference")))
-    ponts.discard(cle)
-    return LigneCanonique(
-        type_document=doc_type,
+    declared = raw.get("embeddedReferences") or []
+    bridges = {normalize_key(strip_label(r)) for r in declared}
+    bridges.discard(None)
+    bridges |= set(extract_codes(raw.get("description")))
+    key = normalize_key(strip_label(raw.get("reference")))
+    bridges.discard(key)
+    return CanonicalLine(
+        document_type=doc_type,
         indices=(index,),
         reference=raw.get("reference"),
-        cles=frozenset({cle}) if cle else frozenset(),
-        ponts=frozenset(ponts),
-        designation=raw.get("designation") or "",
-        designation_norm=normalize_designation(raw.get("designation")),
-        unite=raw.get("unite"),
-        unite_norm=normalize_unit(raw.get("unite")),
-        quantite=raw.get("quantite"),
-        prixUnitaireHT=raw.get("prixUnitaireHT"),
-        tauxRemise=raw.get("tauxRemise"),
-        montantHT=raw.get("montantHT"),
+        keys=frozenset({key}) if key else frozenset(),
+        bridges=frozenset(bridges),
+        description=raw.get("description") or "",
+        description_norm=normalize_description(raw.get("description")),
+        unit=raw.get("unit"),
+        unit_norm=normalize_unit(raw.get("unit")),
+        quantity=raw.get("quantity"),
+        unitPrice=raw.get("unitPrice"),
+        discountRate=raw.get("discountRate"),
+        amount=raw.get("amount"),
     )
 
 
@@ -192,62 +189,48 @@ def _sum(values):
 
 
 def _unanimous(values):
-    """Valeur commune à toutes les lignes fusionnées, sinon None : une moyenne
-    inventerait un prix qui n'est imprimé nulle part."""
+    """Value shared by all the merged lines, otherwise None: an average would
+    invent a price that is printed nowhere."""
     present = [v for v in values if v is not None]
     if not present or len(present) != len(values):
         return None
     return present[0] if all(v == present[0] for v in present) else None
 
 
-def _merge(group):
-    """Fusionne des lignes partageant la même référence. Les quantités et les
-    montants s'additionnent ; un prix unitaire divergent devient inconnu plutôt
-    que moyenné."""
+def merge_lines(group):
+    """Merge several lines into one. Quantities and amounts are added up; unit
+    prices that differ become unknown rather than averaged."""
     if len(group) == 1:
         return group[0]
     first = group[0]
-    return LigneCanonique(
-        type_document=first.type_document,
+    return CanonicalLine(
+        document_type=first.document_type,
         indices=tuple(i for ln in group for i in ln.indices),
         reference=first.reference,
-        cles=frozenset().union(*(ln.cles for ln in group)),
-        ponts=frozenset().union(*(ln.ponts for ln in group)),
-        designation=max((ln.designation for ln in group), key=len),
-        designation_norm=max((ln.designation_norm for ln in group), key=len),
-        unite=first.unite,
-        unite_norm=_unanimous([ln.unite_norm for ln in group]),
-        quantite=_sum([ln.quantite for ln in group]),
-        prixUnitaireHT=_unanimous([ln.prixUnitaireHT for ln in group]),
-        tauxRemise=_unanimous([ln.tauxRemise for ln in group]),
-        montantHT=_sum([ln.montantHT for ln in group]),
-        fusionnee=True,
+        keys=frozenset().union(*(ln.keys for ln in group)),
+        bridges=frozenset().union(*(ln.bridges for ln in group)),
+        description=max((ln.description for ln in group), key=len),
+        description_norm=max((ln.description_norm for ln in group), key=len),
+        unit=first.unit,
+        unit_norm=_unanimous([ln.unit_norm for ln in group]),
+        quantity=_sum([ln.quantity for ln in group]),
+        unitPrice=_unanimous([ln.unitPrice for ln in group]),
+        discountRate=_unanimous([ln.discountRate for ln in group]),
+        amount=_sum([ln.amount for ln in group]),
+        merged=True,
     )
 
 
 def canonicalize(doc, doc_type):
-    """Document validé -> lignes canoniques, doublons de référence fusionnés.
+    """Validated document -> canonical lines, repeated references merged.
 
-    La fusion n'a lieu que sur une référence explicite et identique. Deux lignes
-    sans référence ne sont jamais fusionnées sur leur seule désignation : rien
-    ne garantit qu'il s'agisse du même article.
+    Lines are merged only on an explicit and identical reference. Two lines without
+    a reference are never merged on their description alone: nothing guarantees
+    that they are the same item.
     """
-    lines = [_to_line(doc_type, i, raw)
-             for i, raw in enumerate(doc.get("lignes") or [])]
-
-    order, buckets, loose = [], {}, []
-    for line in lines:
-        key = next(iter(line.cles), None)
-        if key is None:
-            loose.append(line)
-            order.append(("loose", len(loose) - 1))
-            continue
-        if key not in buckets:
-            buckets[key] = []
-            order.append(("key", key))
-        buckets[key].append(line)
-
-    merged = []
-    for kind, ref in order:
-        merged.append(loose[ref] if kind == "loose" else _merge(buckets[ref]))
-    return merged
+    groups = {}
+    for i, raw in enumerate(doc.get("lines") or []):
+        line = _to_line(doc_type, i, raw)
+        key = next(iter(line.keys), None)
+        groups.setdefault(("line", i) if key is None else ("key", key), []).append(line)
+    return [merge_lines(group) for group in groups.values()]

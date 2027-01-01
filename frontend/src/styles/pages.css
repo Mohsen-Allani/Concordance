@@ -550,7 +550,7 @@
   color: var(--primary-strong);
 }
 
-/* Synthèse */
+/* Summary */
 .verdict {
   position: relative;
   overflow: hidden;
@@ -741,7 +741,7 @@
   margin: 0 5px;
 }
 
-/* Rapprochement */
+/* Matching */
 .row-product {
   cursor: pointer;
 }
@@ -828,7 +828,7 @@
   padding: 2px 9px;
 }
 .axis-nature,
-.axis-motif {
+.axis-reason {
   display: block;
   font-size: 0.76rem;
   color: var(--text-3);
@@ -875,7 +875,7 @@
   font-family: var(--mono);
 }
 
-/* Révision */
+/* Review */
 .amb {
   border: 1px solid var(--warn-line);
   border-radius: var(--radius);
@@ -889,7 +889,7 @@
   padding: 11px 14px;
   background: var(--warn-soft);
 }
-.amb-des {
+.amb-description {
   color: var(--text-2);
   flex: 1;
   min-width: 160px;
@@ -898,7 +898,7 @@
   color: var(--text-2);
   font-size: 0.84rem;
 }
-.amb-motif {
+.amb-reason {
   padding: 9px 14px;
   color: var(--text-2);
   font-size: 0.85rem;
@@ -914,7 +914,7 @@
   margin-left: auto;
 }
 
-/* ======================================================= Erreur d'affichage */
+/* ======================================================= Display error */
 .crash {
   min-height: 100vh;
   display: grid;

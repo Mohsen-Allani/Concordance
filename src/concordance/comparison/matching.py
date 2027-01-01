@@ -1,56 +1,49 @@
-"""Rapprochement des lignes entre deux documents.
+"""Matching of the lines of two documents.
 
-Le problème n'est pas de comparer deux lignes, c'est de savoir lesquelles se
-correspondent. Trois niveaux de preuve, du plus sûr au plus faible :
+The problem is not to compare two lines but to know which ones correspond. Three
+levels of proof, from the strongest to the weakest:
 
-  1. clé      les deux lignes partagent une référence explicite
-  2. pont     un code de l'une se retrouve dans l'autre — sa force dépend
-              de sa rareté dans les documents, pas de sa longueur
-  3. texte    similarité des désignations
+  1. key      both lines carry the same explicit reference
+  2. bridge   a code of one is found in the other; its strength depends on how
+              rare it is in the documents, not on its length
+  3. text     similarity of the descriptions
 
-Deux règles gouvernent l'ensemble :
+Two rules apply everywhere:
 
-  Aucune quantité, aucun prix n'intervient dans le rapprochement. Ce sont
-  précisément les grandeurs dont on cherche les écarts : s'en servir pour
-  apparier reviendrait à ne plus jamais détecter d'erreur.
+  No quantity and no price is used for the matching. These are the very values
+  whose mismatches are looked for: matching on them would hide every error.
 
-  En cas d'égalité, on n'apparie pas. Un faux appariement coûte plus cher
-  qu'un appariement manquant : il fabrique un écart de prix entre deux
-  produits différents, que personne ne saura expliquer.
+  In case of a tie, nothing is matched. A wrong match costs more than a missing one:
+  it creates a price mismatch between two different products that nobody can explain.
 
-L'affectation est gloutonne par preuve décroissante, et non optimale au sens
-d'un couplage biparti : chaque appariement reste ainsi explicable par sa seule
-preuve, ce qu'un optimum global ne permet pas. Limitation assumée.
+Lines are assigned one by one from the strongest proof down, not by a global optimum:
+each match can then be explained by its own proof.
 """
 
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from .semantic import SemanticGate
+MIN_SIMILARITY = Decimal("0.62")     # below it, a text similarity proves nothing
+AMBIGUITY_MARGIN = Decimal("0.05")   # two candidates closer than this are a tie
+BRIDGE_LENGTH = 3                    # a shorter fragment identifies nothing
+STRONG_BRIDGE_LENGTH = 4             # a code of 3 characters, even unique, stays weak
 
-SEUIL_TEXTE = Decimal("0.62")      # en deçà, une similarité textuelle ne prouve rien
-MARGE_AMBIGUITE = Decimal("0.05")  # deux candidats plus proches que cela ne sont pas départagés
-LONGUEUR_PONT = 3                  # en deçà, un fragment n'identifie rien
-LONGUEUR_PONT_FORT = 4             # garde-fou : un code de 3 caractères, même unique,
-                                   # reste une preuve faible (documents courts)
+# The proofs are ranked, not added up. A shared code always wins over similar text:
+# two neighbouring items of one supplier have almost the same description, and the
+# code is exactly what separates them.
+LEVEL_KEY = 3             # same explicit reference
+LEVEL_STRONG_BRIDGE = 2   # shared code, unique on each side
+LEVEL_WEAK_BRIDGE = 1
+LEVEL_TEXT = 0
 
-# Les preuves sont hiérarchisées, non additionnées. Un code partagé l'emporte
-# toujours sur une ressemblance de texte, si frappante soit-elle : deux articles
-# voisins d'un même fournisseur ont presque la même désignation, et c'est
-# précisément le code qui les distingue.
-NIVEAU_CLE = 3        # référence explicite commune
-NIVEAU_PONT_FORT = 2  # code partagé, unique de chaque côté
-NIVEAU_PONT_FAIBLE = 1
-NIVEAU_TEXTE = 0
-
-try:                                                    # accélère et affine si présent
+try:                                                    # faster and finer if installed
     from rapidfuzz.fuzz import token_set_ratio as _rf
-except ImportError:                                     # sinon, repli sans dépendance
+except ImportError:                                     # otherwise, no dependency
     _rf = None
 
 
 def similarity(a, b):
-    """Similarité de deux désignations normalisées, dans [0, 1]."""
+    """Similarity of two normalised descriptions, between 0 and 1."""
     if not a or not b:
         return Decimal(0)
     if _rf is not None:
@@ -63,14 +56,13 @@ def similarity(a, b):
     return max(jaccard, Decimal(str(ordered))).quantize(Decimal("0.001"))
 
 
-class Rarete:
-    """Rareté d'un code au sein d'un document : nombre de lignes qui le portent.
+class Rarity:
+    """Rarity of a code in a document: number of lines that carry it.
 
-    Un code n'identifie une ligne que s'il est rare. « 8.8 » présent sur six
-    lignes est un attribut de famille, pas une preuve ; « A7X9 » présent sur
-    une seule ligne de chaque côté est presque une signature. La rareté se
-    mesure sur les documents en présence — elle est donc recalculée à chaque
-    analyse, et un même code peut être fort ici et faible ailleurs.
+    A code identifies a line only if it is rare. "8.8" on six lines is a property of
+    the family, not a proof; "A7X9" on a single line of each side is almost a
+    signature. Rarity is measured on the documents of the analysis, so the same code
+    can be strong here and weak elsewhere.
     """
 
     def __init__(self, lines):
@@ -83,235 +75,205 @@ class Rarete:
         return self._cache[token]
 
     def is_common(self, token):
-        """Attribut de famille : porté par plus de la moitié des lignes.
-        Le critère ne s'applique qu'aux documents d'au moins 4 lignes — sur un
-        document minuscule, « la moitié » ne veut rien dire."""
+        """Carried by more than half of the lines. Only for documents of 4 lines or
+        more: on a tiny document, "half" means nothing."""
         n = len(self._lines)
         return n >= 4 and self.count(token) > n // 2
 
 
 def _bridge(a, b):
-    """Codes de l'une retrouvés dans l'autre, par recherche de sous-chaîne dans
-    la désignation compactée : un préfixe ou un espace ne doit pas suffire à
-    faire manquer un pont."""
-    shared = set()
-    for token in a.codes:
-        if len(token) >= LONGUEUR_PONT and token in b.haystack:
-            shared.add(token)
-    for token in b.codes:
-        if len(token) >= LONGUEUR_PONT and token in a.haystack:
-            shared.add(token)
-    return shared
+    """Codes of one line found in the other, searched as substrings of the compact
+    description: a prefix or a space must not be enough to miss a bridge."""
+    return ({t for t in a.codes if len(t) >= BRIDGE_LENGTH and t in b.haystack}
+            | {t for t in b.codes if len(t) >= BRIDGE_LENGTH and t in a.haystack})
 
 
-def evaluate(a, b, rarete_a=None, rarete_b=None, gate=None):
-    """Niveau de preuve et score d'une paire candidate.
+def evaluate(a, b, rarity_a, rarity_b, gate=None):
+    """Level of proof, score and evidence of a candidate pair.
 
-    Le résultat est un triplet (niveau, score, preuves) : on compare d'abord
-    les niveaux, et le score ne départage qu'à niveau égal.
+    Levels are compared first; the score only separates pairs of the same level.
 
-    Le veto sémantique ne s'exerce qu'au niveau texte : un code partagé est un
-    fait, l'avis d'un modèle n'est qu'une opinion et ne peut pas le renverser.
+    The semantic veto applies to text similarity only: a shared code is a fact, the
+    opinion of a model cannot overturn it.
     """
-    proofs = []
-    text = similarity(a.designation_norm, b.designation_norm)
+    evidence = []
+    text = similarity(a.description_norm, b.description_norm)
 
-    shared_keys = a.cles & b.cles
+    shared_keys = a.keys & b.keys
     if shared_keys:
-        proofs.append(f"référence commune : {', '.join(sorted(shared_keys))}")
-        return NIVEAU_CLE, Decimal(1), proofs
+        evidence.append(f"same reference: {', '.join(sorted(shared_keys))}")
+        return LEVEL_KEY, Decimal(1), evidence
 
     shared = _bridge(a, b)
     if shared:
         retained = {t for t in shared
-                    if not (rarete_a and rarete_a.is_common(t))
-                    and not (rarete_b and rarete_b.is_common(t))}
+                    if not rarity_a.is_common(t) and not rarity_b.is_common(t)}
         ignored = shared - retained
         if ignored:
-            proofs.append(f"codes trop répandus, ignorés : {', '.join(sorted(ignored))}")
+            evidence.append(f"codes too common, ignored: {', '.join(sorted(ignored))}")
         if retained:
-            fort = any(
-                len(t) >= LONGUEUR_PONT_FORT
-                and (rarete_a is None or rarete_a.count(t) <= 1)
-                and (rarete_b is None or rarete_b.count(t) <= 1)
-                for t in retained)
-            detail = ", ".join(
-                f"{t} ({(rarete_a.count(t) if rarete_a else '?')}×/"
-                f"{(rarete_b.count(t) if rarete_b else '?')}×)"
-                for t in sorted(retained))
-            proofs.append(f"code commun : {detail}")
-            if text >= SEUIL_TEXTE:
-                proofs.append(f"désignations proches ({text})")
-            niveau = NIVEAU_PONT_FORT if fort else NIVEAU_PONT_FAIBLE
-            return niveau, max(text, Decimal("0.70")), proofs
+            strong = any(len(t) >= STRONG_BRIDGE_LENGTH
+                         and rarity_a.count(t) <= 1 and rarity_b.count(t) <= 1
+                         for t in retained)
+            detail = ", ".join(f"{t} ({rarity_a.count(t)}×/{rarity_b.count(t)}×)"
+                               for t in sorted(retained))
+            evidence.append(f"shared code: {detail}")
+            if text >= MIN_SIMILARITY:
+                evidence.append(f"similar descriptions ({text})")
+            level = LEVEL_STRONG_BRIDGE if strong else LEVEL_WEAK_BRIDGE
+            return level, max(text, Decimal("0.70")), evidence
 
-    if text >= SEUIL_TEXTE:
-        if gate is not None and gate.rejects(a.designation, b.designation):
-            return NIVEAU_TEXTE, Decimal(0), \
-                ["veto sémantique : désignations de sens différent"]
-        proofs.append(f"désignations proches ({text})")
-        return NIVEAU_TEXTE, text, proofs
+    if text >= MIN_SIMILARITY:
+        if gate is not None and gate.rejects(a.description, b.description):
+            return LEVEL_TEXT, Decimal(0), \
+                ["semantic veto: descriptions with a different meaning"]
+        evidence.append(f"similar descriptions ({text})")
+        return LEVEL_TEXT, text, evidence
 
-    return NIVEAU_TEXTE, Decimal(0), proofs
+    return LEVEL_TEXT, Decimal(0), evidence
 
 
-class Appariement:
-    """Résultat du rapprochement d'un document cible sur le document de
-    référence."""
+class Matching:
+    """Result of matching a target document on the reference document."""
 
     def __init__(self):
-        self.paires = {}        # index référence -> (index cible, score, preuves)
-        self.ambigus = []       # cas non tranchés, laissés à l'humain
-        self.ref_seuls = []
-        self.cible_seuls = []
+        self.pairs = {}             # reference index -> (target index, score, evidence)
+        self.ambiguous = []         # cases left to the operator
+        self.reference_only = []
+        self.target_only = []
 
 
 def _fields(ln):
-    """Champs d'une ligne tels qu'ils doivent figurer dans un enregistrement
-    d'ambiguïté : l'opérateur tranche sur ces valeurs, elles doivent donc être
-    sous ses yeux, pas dans un autre fichier."""
-    return {"reference": ln.reference, "designation": ln.designation,
-            "quantite": ln.quantite, "unite": ln.unite,
-            "prixUnitaireHT": ln.prixUnitaireHT, "montantHT": ln.montantHT}
+    """Fields of a line as shown with an ambiguity: the operator decides on these
+    values, so they travel with it."""
+    return {"reference": ln.reference, "description": ln.description,
+            "quantity": ln.quantity, "unit": ln.unit,
+            "unitPrice": ln.unitPrice, "amount": ln.amount}
 
 
-def _ambiguity(reference, cible, i, candidats, motif):
-    """Enregistrement exploitable par l'écran de révision et le rapport : les
-    index permettent de rejouer la comparaison avec la décision de l'opérateur,
-    les champs permettent de la prendre."""
+def _ambiguity(reference, target, i, candidates, reason):
+    """Record used by the review screen and the report: the indexes make it possible
+    to replay the comparison with the operator's decision, the fields to take it."""
     return {
         "reference_index": i,
-        "reference": reference[i].libelle(),
-        "lignes_source": list(reference[i].indices),
-        "ligne_reference": _fields(reference[i]),
-        "motif": motif,
-        "candidats": [{"index": j, "libelle": cible[j].libelle(),
-                       "lignes_source": list(cible[j].indices),
-                       **_fields(cible[j])}
-                      for j in sorted(candidats)],
+        "reference": reference[i].label(),
+        "source_lines": list(reference[i].indices),
+        "reference_line": _fields(reference[i]),
+        "reason": reason,
+        "candidates": [{"index": j, "label": target[j].label(),
+                        "source_lines": list(target[j].indices),
+                        **_fields(target[j])}
+                       for j in sorted(candidates)],
     }
 
 
-def match(reference, cible, gate=None, resolutions=None, exclusions=None):
-    """Rapproche `cible` sur `reference`, sans jamais consulter les nombres.
+def match(reference, target, gate=None, resolutions=None, exclusions=None):
+    """Match `target` on `reference`, without ever looking at the numbers.
 
-    `resolutions` : {index référence -> index cible} — décisions prises par
-    l'opérateur sur des ambiguïtés antérieures. Elles priment sur tout : la
-    comparaison est rejouée avec ces paires verrouillées d'emblée.
+    `resolutions`: {reference index -> target index}, pairs decided by the operator.
+    They come first: the comparison is replayed with these pairs locked.
 
-    `exclusions` : index cibles détachés par l'opérateur — retirés du jeu
-    avant toute passe, ils ne peuvent ni être appariés ni servir de candidats
-    à une ambiguïté, et ressortent orphelins (« en trop »).
+    `exclusions`: target indexes detached by the operator. Removed before any pass,
+    they can neither be matched nor be candidates, and end up unmatched ("extra").
 
-    Une ambiguïté ne condamne que la ligne de référence disputée : ses
-    candidats restent libres, car aucun d'eux ne lui a jamais été attribué.
-    Les retirer du jeu affamerait un appariement légitime plus bas dans la
-    liste et fabriquerait un « manquant » fantôme.
+    An ambiguity only concerns the disputed reference line: its candidates stay free,
+    since none was ever given to it. Removing them would starve a valid match further
+    down and create a false "missing".
     """
-    result = Appariement()
+    result = Matching()
     exclusions = set(exclusions or ())
-    libres_ref = set(range(len(reference)))
-    libres_cible = set(range(len(cible))) - exclusions
-    disputes = {}   # index référence -> motif
+    free_ref = set(range(len(reference)))
+    free_target = set(range(len(target))) - exclusions
+    disputes = {}   # reference index -> reason
 
-    rarete_ref = Rarete(reference)
-    rarete_cible = Rarete(cible)
+    rarity_ref = Rarity(reference)
+    rarity_target = Rarity(target)
 
-    # --- passe 0 : décisions de l'opérateur, verrouillées ------------------
+    def assign(i, j, score, evidence):
+        result.pairs[i] = (j, score, evidence)
+        free_ref.discard(i)
+        free_target.discard(j)
+
+    # --- pass 0: decisions of the operator, locked ------------------------
     for i, j in sorted((resolutions or {}).items()):
-        if i in libres_ref and j in libres_cible:
-            result.paires[i] = (j, Decimal(1), ["résolu par l'opérateur"])
-            libres_ref.discard(i)
-            libres_cible.discard(j)
+        if i in free_ref and j in free_target:
+            assign(i, j, Decimal(1), ["settled by the operator"])
 
-    # --- passe 1 : références exactes, preuve la plus forte ---------------
-    for i in sorted(libres_ref):
-        candidats = [j for j in sorted(libres_cible) if reference[i].cles & cible[j].cles]
-        if not candidats:
+    # --- pass 1: exact references, the strongest proof --------------------
+    for i in sorted(free_ref):
+        candidates = [j for j in sorted(free_target) if reference[i].keys & target[j].keys]
+        if not candidates:
             continue
-        if len(candidats) > 1:
-            disputes[i] = "plusieurs lignes portent la même référence"
+        if len(candidates) > 1:
+            disputes[i] = "several lines carry the same reference"
             continue
-        j = candidats[0]
-        _, score, proofs = evaluate(reference[i], cible[j], rarete_ref, rarete_cible)
-        result.paires[i] = (j, score, proofs)
-        libres_ref.discard(i)
-        libres_cible.discard(j)
-    libres_ref -= set(disputes)
+        j = candidates[0]
+        _, score, evidence = evaluate(reference[i], target[j], rarity_ref, rarity_target)
+        assign(i, j, score, evidence)
+    free_ref -= set(disputes)
 
-    # --- passe 2 : ponts et similarité, résolution globale ----------------
-    # La grille couvre toutes les paires restantes, disputes comprises : les
-    # lignes disputées y figurent pour le calcul des rivaux, mais ne sont
-    # jamais affectées automatiquement.
+    # --- pass 2: bridges and similarity -----------------------------------
+    # The grid covers every remaining pair. The disputed lines are in it as rivals,
+    # but are never assigned automatically.
     grid = {}
-    for i in sorted(libres_ref | set(disputes)):
-        for j in sorted(libres_cible):
-            niveau, score, proofs = evaluate(reference[i], cible[j],
-                                             rarete_ref, rarete_cible, gate)
+    for i in sorted(free_ref | set(disputes)):
+        for j in sorted(free_target):
+            level, score, evidence = evaluate(reference[i], target[j],
+                                              rarity_ref, rarity_target, gate)
             if score > 0:
-                grid[(i, j)] = (niveau, score, proofs)
+                grid[(i, j)] = (level, score, evidence)
 
-    ordre = sorted(grid.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0][0], kv[0][1]))
-    for (i, j), (niveau, score, proofs) in ordre:
-        if i not in libres_ref or j not in libres_cible:
+    ranking = sorted(grid.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0]))
+    for (i, j), (level, score, evidence) in ranking:
+        if i not in free_ref or j not in free_target:
             continue
-        rivaux = [(k, l) for (k, l), (n, s, _) in grid.items()
-                  if (k == i) != (l == j)
-                  and (k in libres_ref or k in disputes) and l in libres_cible
-                  and n == niveau and s > score - MARGE_AMBIGUITE]
-        if rivaux:
-            disputes[i] = "plusieurs candidats trop proches pour être départagés"
-            libres_ref.discard(i)
-            continue                                    # j reste libre
-        result.paires[i] = (j, score, proofs)
-        libres_ref.discard(i)
-        libres_cible.discard(j)
+        rivals = any((k == i) != (m == j)
+                     and (k in free_ref or k in disputes) and m in free_target
+                     and n == level and s > score - AMBIGUITY_MARGIN
+                     for (k, m), (n, s, _) in grid.items())
+        if rivals:
+            disputes[i] = "several candidates too close to choose"
+            free_ref.discard(i)
+            continue                                    # j stays free
+        assign(i, j, score, evidence)
 
-    # --- passe 3 : les disputes dont il ne reste qu'un candidat -----------
-    # Les affectations de la passe 2 ont pu consommer tous les rivaux d'une
-    # ligne disputée sauf un : le litige est alors résolu de fait. On itère
-    # jusqu'à stabilité — chaque résolution peut en débloquer une autre.
+    # --- pass 3: disputes with a single candidate left --------------------
+    # Pass 2 may have used all the rivals of a disputed line but one: the dispute is
+    # then settled. Each one settled can release another, hence the loop.
     changed = True
     while changed:
         changed = False
         for i in sorted(disputes):
-            cands = [(j, grid[(i, j)]) for j in sorted(libres_cible) if (i, j) in grid]
-            if not cands:
+            candidates = [(j, grid[(i, j)]) for j in sorted(free_target) if (i, j) in grid]
+            if not candidates:
                 continue
-            top = max(n for _, (n, _, _) in cands)
-            best = max(s for _, (n, s, _) in cands if n == top)
-            finalists = [j for j, (n, s, _) in cands
-                         if n == top and s > best - MARGE_AMBIGUITE]
+            top = max(n for _, (n, _, _) in candidates)
+            best = max(s for _, (n, s, _) in candidates if n == top)
+            finalists = [j for j, (n, s, _) in candidates
+                         if n == top and s > best - AMBIGUITY_MARGIN]
             if len(finalists) != 1:
                 continue
             j = finalists[0]
-            # un autre litige vise-t-il encore ce candidat ? Si oui, trancher
-            # ici volerait un candidat encore disputé : on s'abstient.
-            convoite = any((k, j) in grid for k in disputes if k != i)
-            if convoite:
+            # Taking a candidate that another dispute still wants would steal it.
+            if any((k, j) in grid for k in disputes if k != i):
                 continue
-            niveau, score, proofs = grid[(i, j)]
-            result.paires[i] = (j, score, proofs + ["litige résolu : dernier candidat restant"])
+            _, score, evidence = grid[(i, j)]
+            assign(i, j, score, evidence + ["dispute settled: last candidate left"])
             del disputes[i]
-            libres_cible.discard(j)
             changed = True
 
-    # --- disputes restantes : signalées, jamais tranchées ------------------
-    # Un candidat encore disputé n'est ni apparié ni orphelin : il attend la
-    # décision de l'opérateur. Le compter « en trop » fabriquerait un faux
-    # écart en plus de l'ambiguïté qui le concerne déjà.
-    en_attente = set()
+    # --- remaining disputes: reported, never decided ----------------------
+    # A disputed candidate is neither matched nor unmatched: it waits for the
+    # operator. Counting it as "extra" would add a false mismatch to the ambiguity.
+    waiting = set()
     for i in sorted(disputes):
-        cands = [j for j in sorted(libres_cible) if (i, j) in grid]
-        if not cands:                     # tous partis ailleurs : simple manquant
-            libres_ref.add(i)
+        candidates = [j for j in sorted(free_target) if (i, j) in grid]
+        if not candidates:                # all went elsewhere: simply missing
+            free_ref.add(i)
             continue
-        result.ambigus.append(_ambiguity(reference, cible, i, cands, disputes[i]))
-        en_attente.update(cands)
+        result.ambiguous.append(_ambiguity(reference, target, i, candidates, disputes[i]))
+        waiting.update(candidates)
 
-    result.ref_seuls = sorted(libres_ref)
-    result.cible_seuls = sorted((libres_cible - en_attente) | exclusions)
+    result.reference_only = sorted(free_ref)
+    result.target_only = sorted((free_target - waiting) | exclusions)
     return result
-
-
-__all__ = ["match", "evaluate", "similarity", "Appariement", "Rarete", "SemanticGate"]

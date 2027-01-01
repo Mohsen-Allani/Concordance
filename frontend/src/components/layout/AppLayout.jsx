@@ -16,9 +16,9 @@ import { getStats } from '../../api/client.js';
 import Logo from '../brand/Logo.jsx';
 
 const NAV = [
-  { to: '/app', label: 'Tableau de bord', icon: LayoutDashboard, end: true },
-  { to: '/app/analyses', label: 'Historique', icon: FileStack, end: true },
-  { to: '/app/revisions', label: 'À réviser', icon: ClipboardCheck, badge: 'review' },
+  { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/app/analyses', label: 'History', icon: FileStack, end: true },
+  { to: '/app/reviews', label: 'To review', icon: ClipboardCheck, badge: 'review' },
 ];
 
 function initials(name = '') {
@@ -46,9 +46,9 @@ function UserMenu() {
   return (
     <div className="usermenu" ref={ref}>
       <button className="usermenu-trigger" onClick={() => setOpen((o) => !o)}>
-        <span className="avatar">{initials(user?.nom) || '·'}</span>
+        <span className="avatar">{initials(user?.name) || '·'}</span>
         <span className="usermenu-who">
-          <strong>{user?.nom}</strong>
+          <strong>{user?.name}</strong>
           <small>{user?.role}</small>
         </span>
         <ChevronDown size={15} />
@@ -56,17 +56,17 @@ function UserMenu() {
       {open && (
         <div className="usermenu-pop">
           <div className="usermenu-head">
-            <strong>{user?.nom}</strong>
+            <strong>{user?.name}</strong>
             <span>{user?.email}</span>
           </div>
           <button className="usermenu-item" onClick={() => navigate('/')}>
-            <Home size={15} /> Page d'accueil
+            <Home size={15} /> Home page
           </button>
           <a className="usermenu-item" href="/api/docs" target="_blank" rel="noreferrer">
-            <BookOpen size={15} /> Documentation de l'API
+            <BookOpen size={15} /> API documentation
           </a>
           <button className="usermenu-item usermenu-danger" onClick={logout}>
-            <LogOut size={15} /> Se déconnecter
+            <LogOut size={15} /> Log out
           </button>
         </div>
       )}
@@ -79,10 +79,10 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const [reviewCount, setReviewCount] = useState(null);
 
-  // Le compteur « À réviser » est rafraîchi à chaque changement de page.
+  // The "To review" counter is refreshed on each page change.
   useEffect(() => {
     getStats()
-      .then((s) => setReviewCount(s.a_reviser))
+      .then((s) => setReviewCount(s.to_review))
       .catch(() => {});
   }, [location.pathname]);
 
@@ -114,9 +114,9 @@ export default function AppLayout() {
           </nav>
 
           <div className="appbar-right">
-            <button className="appbar-cta" onClick={() => navigate('/app/analyses/nouvelle')}>
+            <button className="appbar-cta" onClick={() => navigate('/app/analyses/new')}>
               <Plus size={16} />
-              <span>Nouvelle analyse</span>
+              <span>New analysis</span>
             </button>
             <UserMenu />
           </div>
@@ -128,8 +128,8 @@ export default function AppLayout() {
       </main>
 
       <footer className="appfoot">
-        <span>Concordance · rapprochement automatique BC · BL · Facture</span>
-        <span>v1.0</span>
+        <span>Concordance · automatic matching of purchase orders, delivery notes and invoices</span>
+        <span>v1.1</span>
       </footer>
     </div>
   );

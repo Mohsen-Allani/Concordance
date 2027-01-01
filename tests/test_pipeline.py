@@ -1,8 +1,8 @@
-"""Pipeline L0 -> L9 de bout en bout avec un faux client Gemini.
+"""Pipeline L0 -> L9 from end to end, with a fake Gemini client.
 
-Le PDF natif de samples/ est traité en entier : rendu, détection, classification,
-regroupement, extraction, validation, comparaison, rapport, persistance. Seul le
-modèle est simulé ; tout le reste est le code réel.
+The native PDF of samples/ is processed in full: rendering, detection, classification,
+grouping, extraction, validation, comparison, report, database. Only the model is
+simulated; everything else is the real code.
 """
 
 import json
@@ -10,141 +10,136 @@ import json
 import pytest
 
 from concordance import config, pipeline, replay
-from concordance.db import new_session
-from concordance.db.models import Analyse
+from concordance.db import Analysis, new_session
 from concordance.reporting.generate import _weasyprint
 
 from .data import NATIVE_EXTRACTIONS, NATIVE_PAGE_TYPES
 from .fakes import FakeGemini
 
 
-def faux_client(types=NATIVE_PAGE_TYPES):
-    return FakeGemini(types, NATIVE_EXTRACTIONS)
+def process(workspace, types=NATIVE_PAGE_TYPES, persist=False,
+            extractions=NATIVE_EXTRACTIONS, **options):
+    client = FakeGemini(types, extractions)
+    summary = pipeline.process_pdf(client, workspace / "samples" / "native_sample.pdf",
+                                   pipeline.load_schemas(), persist=persist, **options)
+    return summary, client
 
 
 @pytest.fixture
-def analyse(workspace):
-    """Pipeline exécuté une fois, sans base de données."""
-    client = faux_client()
-    summary = pipeline.process_pdf(client, workspace / "samples" / "native_sample.pdf",
-                                   pipeline.load_schemas(), persist=False)
-    return summary, client, config.OUTPUTS_DIR / "native_sample"
+def analysis(workspace):
+    """One run of the pipeline, without a database."""
+    return *process(workspace), config.OUTPUTS_DIR / "native_sample"
 
 
-def test_pipeline_complet(analyse):
-    summary, client, out = analyse
+def _read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_whole_pipeline(analysis):
+    summary, client, _ = analysis
     assert summary["status"] == "ok" and summary["pages"] == 3
-    assert [g["type"] for g in summary["groups"]] == ["BC", "BL", "Facture"]
+    assert [g["type"] for g in summary["groups"]] == ["PO", "DN", "Invoice"]
     assert summary["errors"] == []
     assert client.calls == {"classification": 3, "extraction": 3}
 
     assert {d["type"]: d["verdict"] for d in summary["documents"]} == {
-        "BC": "ok", "BL": "ok", "Facture": "ok"}
-    assert summary["comparaison"] == {"produits": 4, "conformes": 4, "ecarts": 0, "ambigus": 0}
+        "PO": "ok", "DN": "ok", "Invoice": "ok"}
+    assert summary["comparison"] == {"products": 4, "matches": 4, "mismatches": 0, "ambiguous": 0}
 
 
-def test_artefacts_ecrits_sur_disque(analyse):
-    _, _, out = analyse
-    for nom in ("detection.json", "classification.json", "grouping.json",
-                "comparison.json", "summary.json"):
-        assert (out / nom).is_file(), nom
+def test_files_written_on_disk(analysis):
+    _, _, out = analysis
+    for name in ("detection.json", "classification.json", "grouping.json",
+                 "comparison.json", "summary.json"):
+        assert (out / name).is_file(), name
     assert len(list((out / "pages").glob("page_*.png"))) == 3
     assert {p.name for p in (out / "documents").glob("doc_*.json")
             if not p.stem.endswith("_validation")} == {
-        "doc_01_BC.json", "doc_02_BL.json", "doc_03_Facture.json"}
-    detection = json.loads((out / "detection.json").read_text(encoding="utf-8"))
-    assert all(not d["scanned"] for d in detection)       # PDF natif : L2 jamais exécuté
+        "doc_01_PO.json", "doc_02_DN.json", "doc_03_Invoice.json"}
+    assert not any(d["scanned"] for d in _read(out / "detection.json"))   # L2 never runs
 
 
-def test_chemins_ecrits_en_relatif_et_posix(analyse):
-    summary, _, _ = analyse
+def test_paths_are_relative_and_posix(analysis):
+    summary, _, _ = analysis
     assert summary["pdf"] == "samples/native_sample.pdf"
 
 
-def test_rapport_pdf_ou_erreur_explicite(analyse):
-    summary, _, out = analyse
+def test_report_or_a_clear_error(analysis):
+    summary, _, out = analysis
     if _weasyprint() is False:
-        assert summary["rapport"] is None and "WeasyPrint" in summary["rapport_erreur"]
+        assert summary["report"] is None and "WeasyPrint" in summary["report_error"]
     else:
-        pdf = out / "rapport.pdf"
-        assert summary["rapport"] == config.portable(pdf)
+        pdf = out / "report.pdf"
+        assert summary["report"] == config.portable(pdf)
         data = pdf.read_bytes()
         assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
 
 
-def test_persistance_en_base(workspace, db):
-    summary = pipeline.process_pdf(faux_client(), workspace / "samples" / "native_sample.pdf",
-                                   pipeline.load_schemas(), persist=True)
-    assert summary["id_analyse"] >= 1
+def test_saved_in_the_database(workspace, db):
+    summary, _ = process(workspace, persist=True)
     with new_session() as session:
-        a = session.get(Analyse, summary["id_analyse"])
-        assert a.statut == "terminé" and a.nb_pages == 3
-        assert sorted(d.type_document for d in a.documents) == ["BC", "BL", "Facture"]
-        bc = next(d for d in a.documents if d.type_document == "BC")
-        assert bc.numero == "BC-2025/0142" and len(bc.lignes) == 4
-        assert bc.extraction_brute["numero"] == "BC-2025/0142"      # sortie brute archivée
-        assert len(a.resultats) == 4
+        a = session.get(Analysis, summary["analysis_id"])
+        assert a.status == "completed" and a.page_count == 3
+        assert sorted(d.document_type for d in a.documents) == ["DN", "Invoice", "PO"]
+        po = next(d for d in a.documents if d.document_type == "PO")
+        assert po.number == "PO-2025/0142" and len(po.lines) == 4
+        assert po.raw_extraction["number"] == "PO-2025/0142"      # raw output archived
+        assert len(a.results) == 4
 
 
-def test_hors_perimetre_sans_extraction(workspace):
-    """Un PDF sans BC est refusé avant tout appel d'extraction (coût nul)."""
-    client = faux_client(["BL", "Facture", "Facture"])
-    summary = pipeline.process_pdf(client, workspace / "samples" / "native_sample.pdf",
-                                   pipeline.load_schemas(), persist=False)
-    assert summary["status"] == "hors périmètre"
-    assert "aucune page BC trouvée" in summary["errors"]
-    assert client.calls["extraction"] == 0 and summary["comparaison"] is None
+def test_out_of_scope_before_any_extraction(workspace):
+    """A PDF without a PO is refused before any extraction call, so it costs nothing."""
+    summary, client = process(workspace, ["DN", "Invoice", "Invoice"])
+    assert summary["status"] == "out_of_scope"
+    assert "no PO page found" in summary["errors"]
+    assert client.calls["extraction"] == 0 and summary["comparison"] is None
 
 
-def test_progression_notifiee(workspace):
-    etapes = []
-    pipeline.process_pdf(faux_client(), workspace / "samples" / "native_sample.pdf",
-                         pipeline.load_schemas(), progress=lambda n, d: etapes.append(n),
-                         persist=False)
-    assert sorted(set(etapes)) == [1, 2, 3, 4, 5]
+def test_progress_is_reported(workspace):
+    steps = []
+    process(workspace, progress=lambda step, detail: steps.append(step))
+    assert sorted(set(steps)) == [1, 2, 3, 4, 5]
 
 
-def test_schemas_charges_sans_cle_dollar_schema():
+def test_schemas_loaded_without_the_schema_key():
     schemas = pipeline.load_schemas()
-    assert set(schemas) == {"BC", "BL", "Facture"}
+    assert set(schemas) == {"PO", "DN", "Invoice"}
     assert all("$schema" not in s for s in schemas.values())
     assert {s["title"] for s in schemas.values()} == set(NATIVE_EXTRACTIONS)
 
 
-def test_client_sans_cle_api(monkeypatch):
+def test_client_without_an_api_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(config.MissingConfigError, match="GEMINI_API_KEY"):
         pipeline.make_client()
 
 
-# ----------------------------------------------------------------- rejeu L6-L9
+# ----------------------------------------------------------- replay of L6 -> L9
 
-def test_rejeu_de_la_comparaison_est_identique(analyse):
-    summary, _, out = analyse
-    avant = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
+def test_replay_gives_the_same_comparison(analysis):
+    _, _, out = analysis
+    before = _read(out / "comparison.json")
     replay.compare_folder(out)
-    apres = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
-    assert avant == apres                                  # BNF1 : rejeu déterministe
+    assert _read(out / "comparison.json") == before
 
 
-def test_inspection_des_lignes(analyse, capsys):
-    _, _, out = analyse
+def test_list_the_lines(analysis, capsys):
+    _, _, out = analysis
     assert replay.revise_folder(out, None) == 0
-    sortie = capsys.readouterr().out
-    assert "[0]" in sortie and "Tôle acier galvanisée" in sortie
+    output = capsys.readouterr().out
+    assert "[0]" in output and "Galvanised steel sheet" in output
 
 
-def test_revision_rejouee_depuis_le_disque(analyse, capsys):
-    _, _, out = analyse
-    assert replay.revise_folder(out, {"BC↔BL": {"detachees": [0]}}) == 0
-    comparison = json.loads((out / "comparison.json").read_text(encoding="utf-8"))
-    assert comparison["totaux"]["ecarts"] == 2          # un manquant + un en trop
-    assert replay.revise_folder(out, {"BC↔BL": {"affectations": {"99": [0]}}}) == 1
-    assert "révision refusée" in capsys.readouterr().out
+def test_revision_replayed_from_the_disk(analysis, capsys):
+    _, _, out = analysis
+    assert replay.revise_folder(out, {"PO↔DN": {"detached": [0]}}) == 0
+    assert _read(out / "comparison.json")["totals"]["mismatches"] == 2   # one missing, one extra
+    assert _read(out / "summary.json")["comparison"]["mismatches"] == 2
+    assert replay.revise_folder(out, {"PO↔DN": {"assignments": {"99": [0]}}}) == 1
+    assert "revision refused" in capsys.readouterr().out
 
 
-def test_dossier_sans_documents(workspace, capsys):
-    vide = config.OUTPUTS_DIR / "vide"
-    vide.mkdir(parents=True)
-    replay.compare_all(["vide"])
-    assert "aucun dossier documents/" in capsys.readouterr().out
+def test_folder_without_documents(workspace, capsys):
+    (config.OUTPUTS_DIR / "empty").mkdir(parents=True)
+    replay.compare_all(["empty"])
+    assert "no documents/ folder" in capsys.readouterr().out

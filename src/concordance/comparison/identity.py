@@ -1,94 +1,91 @@
-"""Contrôles d'en-tête entre documents.
+"""Header checks between documents.
 
-Aucun de ces contrôles ne bloque la comparaison. Le PDF déposé regroupe des
-pièces censées se rapporter au même achat : ces vérifications confirment cette
-hypothèse ou signalent qu'elle est peut-être fausse, sans jamais interrompre le
-traitement.
+None of them blocks the comparison. The uploaded PDF gathers documents supposed to
+belong to the same purchase: these checks confirm it, or say that it may be wrong,
+without ever stopping the process.
 
-Un contrôle ne s'exécute que si l'information est présente des deux côtés. Une
-référence croisée absente est le cas courant, pas une anomalie.
+A check runs only if the information is present on both sides. An absent
+cross-reference is the usual case, not a problem.
 """
 
-from .canonical import normalize_designation, normalize_identifier
+from decimal import Decimal
+
+from .canonical import normalize_description, normalize_identifier
 from .matching import similarity
 
-SEUIL_NOM = "0.75"          # en deçà, deux raisons sociales sont jugées différentes
+NAME_THRESHOLD = Decimal("0.75")    # below it, two company names are judged different
 
-ORDRE_ATTENDU = ("BC", "BL", "Facture")
+EXPECTED_ORDER = ("PO", "DN", "Invoice")
 
 
-def _check(nom, statut, message):
-    return {"nom": nom, "statut": statut, "message": message}
+def _check(name, status, message):
+    return {"name": name, "status": status, "message": message}
 
 
 def _party(role, a, b, type_a, type_b):
-    """Compare deux tiers : matricule fiscal s'il est connu des deux côtés,
-    raison sociale sinon."""
+    """Compare two parties: by tax identifier if both sides have one, by company name
+    otherwise."""
+    check_name = f"{role} on {type_a} and {type_b}"
     pa, pb = (a.get(role) or {}), (b.get(role) or {})
-    ma = normalize_identifier(pa.get("matriculeFiscal"))
-    mb = normalize_identifier(pb.get("matriculeFiscal"))
-    if ma and mb:
-        if ma == mb:
-            return _check(role, "ok", f"matricule fiscal identique ({pa.get('matriculeFiscal')})")
-        return _check(role, "warning",
-                      f"matricules fiscaux différents entre {type_a} et {type_b} : "
-                      f"{pa.get('matriculeFiscal')} / {pb.get('matriculeFiscal')}")
+    tax_a = normalize_identifier(pa.get("taxId"))
+    tax_b = normalize_identifier(pb.get("taxId"))
+    if tax_a and tax_b:
+        if tax_a == tax_b:
+            return _check(check_name, "ok", f"same tax identifier ({pa.get('taxId')})")
+        return _check(check_name, "warning",
+                      f"different tax identifiers: {pa.get('taxId')} / {pb.get('taxId')}")
 
-    na, nb = pa.get("nom"), pb.get("nom")
-    if not na or not nb:
-        return _check(role, "ignoré", f"{role} absent d'au moins un document")
-    score = similarity(normalize_designation(na), normalize_designation(nb))
-    if score >= float(SEUIL_NOM):
-        return _check(role, "ok", f"raisons sociales concordantes ({score})")
-    return _check(role, "warning",
-                  f"raisons sociales différentes entre {type_a} et {type_b} : "
-                  f"« {na} » / « {nb} »")
+    name_a, name_b = pa.get("name"), pb.get("name")
+    if not name_a or not name_b:
+        return _check(check_name, "skipped", f"{role} absent from at least one document")
+    score = similarity(normalize_description(name_a), normalize_description(name_b))
+    if score >= NAME_THRESHOLD:
+        return _check(check_name, "ok", f"company names agree ({score})")
+    return _check(check_name, "warning",
+                  f"different company names: \"{name_a}\" / \"{name_b}\"")
 
 
-def _cross_reference(source, type_source, cible, type_cible, champ):
-    """Référence croisée : contrôlée seulement si elle est présente des deux
-    côtés, et jamais bloquante."""
-    citee = normalize_identifier((source.get("referencesLiees") or {}).get(champ))
-    reelle = normalize_identifier(cible.get("numero"))
-    if not citee or not reelle:
-        return _check(f"référence {type_cible} dans {type_source}", "ignoré",
-                      "référence non présente des deux côtés")
-    if citee == reelle:
-        return _check(f"référence {type_cible} dans {type_source}", "ok",
-                      f"{type_source} cite bien {cible.get('numero')}")
-    return _check(f"référence {type_cible} dans {type_source}", "warning",
-                  f"{type_source} cite {(source.get('referencesLiees') or {}).get(champ)} "
-                  f"alors que le {type_cible} porte {cible.get('numero')}")
+def _cross_reference(docs, source, target, field):
+    """Number of `target` quoted by `source`, checked against the real one."""
+    name = f"{target} number on {source}"
+    quoted = (docs[source].get("linkedReferences") or {}).get(field)
+    actual = docs[target].get("number")
+    if not normalize_identifier(quoted) or not normalize_identifier(actual):
+        return _check(name, "skipped", "number not present on both sides")
+    if normalize_identifier(quoted) == normalize_identifier(actual):
+        return _check(name, "ok", f"{source} quotes {actual}")
+    return _check(name, "warning",
+                  f"{source} quotes {quoted} but the {target} is {actual}")
 
 
 def _dates(docs):
-    """Un BL ne peut pas précéder son BC, ni une facture son BL."""
+    """A DN cannot come before its PO, nor an invoice before its DN."""
     checks = []
-    presents = [(t, docs[t].get("date")) for t in ORDRE_ATTENDU
-                if t in docs and docs[t].get("date")]
-    for (ta, da), (tb, db) in zip(presents, presents[1:]):
-        if db < da:
-            checks.append(_check("chronologie", "warning",
-                                 f"chronologie inversée : {tb} ({db}) avant {ta} ({da})"))
+    dated = [(t, docs[t]["date"]) for t in EXPECTED_ORDER
+             if t in docs and docs[t].get("date")]
+    for (type_a, date_a), (type_b, date_b) in zip(dated, dated[1:]):
+        name = f"dates of {type_a} and {type_b}"
+        if date_b < date_a:
+            checks.append(_check(name, "warning",
+                                 f"wrong order: {type_b} ({date_b}) before {type_a} ({date_a})"))
         else:
-            checks.append(_check("chronologie", "ok", f"{ta} ({da}) puis {tb} ({db})"))
+            checks.append(_check(name, "ok", f"{type_a} ({date_a}) then {type_b} ({date_b})"))
     return checks
 
 
 def check_identity(docs):
-    """`docs` : {type -> document validé}. Retourne la liste des contrôles."""
+    """List of header checks. `docs`: {type -> validated document}."""
     checks = []
-    types = [t for t in ORDRE_ATTENDU if t in docs]
-    for ta, tb in zip(types, types[1:]):
-        for role in ("fournisseur", "client"):
-            checks.append(_party(role, docs[ta], docs[tb], ta, tb))
+    types = [t for t in EXPECTED_ORDER if t in docs]
+    for type_a, type_b in zip(types, types[1:]):
+        for role in ("supplier", "customer"):
+            checks.append(_party(role, docs[type_a], docs[type_b], type_a, type_b))
 
-    if "BC" in docs and "BL" in docs:
-        checks.append(_cross_reference(docs["BL"], "BL", docs["BC"], "BC", "numeroBC"))
-    if "BC" in docs and "Facture" in docs:
-        checks.append(_cross_reference(docs["Facture"], "Facture", docs["BC"], "BC", "numeroBC"))
-    if "BL" in docs and "Facture" in docs:
-        checks.append(_cross_reference(docs["Facture"], "Facture", docs["BL"], "BL", "numeroBL"))
+    for source, target, field in (("DN", "PO", "poNumber"),
+                                  ("Invoice", "PO", "poNumber"),
+                                  ("Invoice", "DN", "dnNumber")):
+        if source in docs and target in docs:
+            checks.append(_cross_reference(docs, source, target, field))
 
     checks.extend(_dates(docs))
     return checks

@@ -4,7 +4,7 @@ import { ArrowRight, CheckCircle2, ClipboardCheck } from 'lucide-react';
 
 import { listAnalyses } from '../api/client.js';
 import { useAsync } from '../lib/useAsync.js';
-import { fmtDateTime, fmtRelative } from '../lib/format.js';
+import { fmtDateTime, fmtRelative, plural } from '../lib/format.js';
 
 import { PageHeader, Card } from '../components/ui/Card.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -16,11 +16,11 @@ export default function ReviewQueuePage() {
   const navigate = useNavigate();
   const { data, error, loading, reload } = useAsync(() => listAnalyses(), []);
 
-  // Les plus anciennes d'abord : elles attendent depuis le plus longtemps.
+  // The oldest first: they have waited the longest.
   const queue = useMemo(
     () =>
       (data || [])
-        .filter((a) => a.statut === 'en attente de révision')
+        .filter((a) => a.status === 'needs_review')
         .sort((a, b) => new Date(a.date) - new Date(b.date)),
     [data],
   );
@@ -29,8 +29,8 @@ export default function ReviewQueuePage() {
     <div className="page">
       <PageHeader
         eyebrow="Analyses"
-        title="File de révision"
-        subtitle="Analyses dont un rapprochement ou un contrôle arithmétique attend une décision humaine."
+        title="Review queue"
+        subtitle="Analyses where a match or an arithmetic check waits for a human decision."
       />
 
       <Card padded={false}>
@@ -41,42 +41,42 @@ export default function ReviewQueuePage() {
         ) : !queue.length ? (
           <EmptyState
             icon={CheckCircle2}
-            title="Aucune analyse en attente"
-            text="Toutes les analyses ont été tranchées."
+            title="No analysis waiting"
+            text="Every analysis is settled."
           />
         ) : (
           <table className="table table-hover">
             <thead>
               <tr>
-                <th className="col-id">N°</th>
-                <th>Fichier</th>
-                <th>Pièces</th>
-                <th>Déposée</th>
-                <th>À trancher</th>
-                <th>Écarts</th>
-                <th>Confiance</th>
+                <th className="col-id">No.</th>
+                <th>File</th>
+                <th>Documents</th>
+                <th>Uploaded</th>
+                <th>To settle</th>
+                <th>Mismatches</th>
+                <th>Confidence</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {queue.map((a) => (
-                <tr key={a.id} onClick={() => navigate(`/app/analyses/${a.id}?onglet=revision`)}>
+                <tr key={a.id} onClick={() => navigate(`/app/analyses/${a.id}?tab=review`)}>
                   <td className="mono text-muted">#{a.id}</td>
-                  <td className="cell-strong cell-ellipsis" title={a.fichier}>{a.fichier}</td>
+                  <td className="cell-strong cell-ellipsis" title={a.file}>{a.file}</td>
                   <td><DocSet types={a.documents} /></td>
                   <td className="text-muted nowrap" title={fmtDateTime(a.date)}>{fmtRelative(a.date)}</td>
                   <td>
-                    {a.totaux?.ambigus ? (
-                      <Badge tone="warn">{a.totaux.ambigus} rapprochement{a.totaux.ambigus > 1 ? 's' : ''}</Badge>
+                    {a.totals?.ambiguous ? (
+                      <Badge tone="warn">{plural(a.totals.ambiguous, 'match', 'matches')}</Badge>
                     ) : (
-                      <Badge tone="warn">Contrôle arithmétique</Badge>
+                      <Badge tone="warn">Arithmetic check</Badge>
                     )}
                   </td>
-                  <td className="mono">{a.totaux?.ecarts ?? '—'}</td>
-                  <td><ConfidenceMeter value={a.confiance} compact /></td>
+                  <td className="mono">{a.totals?.mismatches ?? '—'}</td>
+                  <td><ConfidenceMeter value={a.confidence} compact /></td>
                   <td className="text-right">
                     <Button size="sm" variant="ghost" icon={ArrowRight}>
-                      Traiter
+                      Open
                     </Button>
                   </td>
                 </tr>
@@ -88,9 +88,9 @@ export default function ReviewQueuePage() {
 
       <div className="note note-inline">
         <ClipboardCheck size={16} />
-        Une analyse passe « à réviser » quand un rapprochement est ambigu ou qu'un document n'a pas
-        pu être certifié arithmétiquement. Les décisions sont rejouées par le moteur : rien n'est
-        modifié à la main dans le résultat.
+        An analysis needs a review when a match is ambiguous or when the amounts of a
+        document do not add up. The engine replays the comparison with your decisions:
+        nothing is edited by hand in the result.
       </div>
     </div>
   );

@@ -37,9 +37,9 @@ export default function AnalysisPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('onglet') || 'synthese';
+  const tab = params.get('tab') || 'summary';
   const setTab = useCallback(
-    (k, extra = {}) => setParams({ onglet: k, ...extra }, { replace: true }),
+    (k, extra = {}) => setParams({ tab: k, ...extra }, { replace: true }),
     [setParams],
   );
 
@@ -54,7 +54,7 @@ export default function AnalysisPage() {
     setOps([]);
   }, [id]);
 
-  // Prévenir la perte de révisions non enregistrées.
+  // Warns before unsaved changes are lost.
   useEffect(() => {
     if (!ops.length) return undefined;
     const warn = (e) => {
@@ -68,7 +68,7 @@ export default function AnalysisPage() {
   const addOp = useCallback(
     (op) => {
       setOps((o) => [...o, { ...op, id: `${Date.now()}-${Math.random()}` }]);
-      toast.success('Modification ajoutée — enregistrez pour recalculer');
+      toast.success('Change added. Save to recalculate');
     },
     [toast],
   );
@@ -94,8 +94,8 @@ export default function AnalysisPage() {
   async function onDownload() {
     setDownloading(true);
     try {
-      await downloadReport(analysis.id, analysis.fichier);
-      toast.success('Rapport PDF téléchargé');
+      await downloadReport(analysis.id, analysis.file);
+      toast.success('PDF report downloaded');
     } catch (e) {
       toast.error(e.message);
     } finally {
@@ -110,12 +110,12 @@ export default function AnalysisPage() {
       </div>
     );
   }
-  if (loading && !analysis) return <LoadingBlock label="Chargement de l'analyse…" />;
+  if (loading && !analysis) return <LoadingBlock label="Loading the analysis…" />;
 
-  const c = analysis.comparaison;
-  const comparable = c && c.statut !== 'impossible';
-  const ambiguities = (c?.ambiguites || []).length;
-  const toReview = (analysis.documents_detail || []).filter((d) => d.verdict === 'review').length;
+  const c = analysis.comparison;
+  const comparable = c && c.status !== 'impossible';
+  const ambiguities = (c?.ambiguities || []).length;
+  const toReview = (analysis.document_details || []).filter((d) => d.verdict === 'review').length;
   const ctx = {
     analysis,
     comparison: c,
@@ -129,30 +129,29 @@ export default function AnalysisPage() {
   };
 
   const tabs = [
-    { key: 'synthese', label: 'Synthèse', icon: LayoutGrid },
-    { key: 'rapprochement', label: 'Rapprochement', icon: GitCompareArrows, count: c?.totaux?.produits, disabled: !comparable },
-    { key: 'montants', label: 'Montants', icon: Coins, disabled: !comparable },
-    { key: 'documents', label: 'Documents', icon: FileText, count: (analysis.documents_detail || []).length || undefined },
+    { key: 'summary', label: 'Summary', icon: LayoutGrid },
+    { key: 'matching', label: 'Matching', icon: GitCompareArrows, count: c?.totals?.products, disabled: !comparable },
+    { key: 'amounts', label: 'Amounts', icon: Coins, disabled: !comparable },
+    { key: 'documents', label: 'Documents', icon: FileText, count: (analysis.document_details || []).length || undefined },
     {
-      key: 'revision',
-      label: 'Révision',
+      key: 'review', label: 'Review',
       icon: ClipboardCheck,
       count: ambiguities + toReview + ops.length || undefined,
       countTone: ambiguities || toReview ? 'warn' : ops.length ? 'edit' : undefined,
       disabled: !comparable,
     },
   ];
-  const activeTab = tabs.find((t) => t.key === tab && !t.disabled) ? tab : 'synthese';
+  const activeTab = tabs.find((t) => t.key === tab && !t.disabled) ? tab : 'summary';
 
   return (
     <div className="page page-analysis">
       <div className="analysis-head">
         <button className="back-link" onClick={() => navigate('/app/analyses')}>
-          <ArrowLeft size={15} /> Historique
+          <ArrowLeft size={15} /> History
         </button>
         <div className="analysis-title-row">
           <div className="analysis-title">
-            <h1 title={analysis.fichier}>{analysis.fichier}</h1>
+            <h1 title={analysis.file}>{analysis.file}</h1>
             <div className="analysis-meta">
               <span className="mono">#{analysis.id}</span>
               <span>{fmtDateTime(analysis.date)}</span>
@@ -160,7 +159,7 @@ export default function AnalysisPage() {
               <DocSet types={DOC_TYPES.filter((t) => (analysis.documents || []).includes(t))} />
               <AnalysisStatusBadge analysis={analysis} />
               <span className="meta-conf">
-                Confiance <ConfidenceMeter value={analysis.confiance} compact />
+                Confidence <ConfidenceMeter value={analysis.confidence} compact />
               </span>
             </div>
           </div>
@@ -169,20 +168,20 @@ export default function AnalysisPage() {
               <Button
                 icon={RefreshCw}
                 loading={saving && !ops.length}
-                onClick={() => apply('Analyse rejouée à l’identique')}
+                onClick={() => apply('Comparison replayed')}
                 title={
                   ops.length
-                    ? 'Enregistrez ou annulez d’abord les modifications en attente'
-                    : 'Rejoue normalisation, validation et comparaison sans appeler le modèle'
+                    ? 'Save or cancel the pending changes first'
+                    : 'Replays the checks and the comparison without calling the model'
                 }
                 disabled={saving || ops.length > 0}
               >
-                Rejouer
+                Replay
               </Button>
             )}
-            {analysis.rapport && (
+            {analysis.report && (
               <Button variant="primary" icon={Download} loading={downloading} onClick={onDownload}>
-                Rapport PDF
+                PDF report
               </Button>
             )}
           </div>
@@ -191,35 +190,35 @@ export default function AnalysisPage() {
       </div>
 
       <div className="analysis-body">
-        {activeTab === 'synthese' && <SummaryTab ctx={ctx} />}
-        {activeTab === 'rapprochement' && <MatchingTab ctx={ctx} />}
-        {activeTab === 'montants' && <AmountsTab ctx={ctx} />}
+        {activeTab === 'summary' && <SummaryTab ctx={ctx} />}
+        {activeTab === 'matching' && <MatchingTab ctx={ctx} />}
+        {activeTab === 'amounts' && <AmountsTab ctx={ctx} />}
         {activeTab === 'documents' && <DocumentsTab ctx={ctx} />}
-        {activeTab === 'revision' && <ReviewTab ctx={ctx} />}
+        {activeTab === 'review' && <ReviewTab ctx={ctx} />}
       </div>
 
       {ops.length > 0 && (
         <div className="applybar">
           <div className="applybar-msg">
             <span className="applybar-count">{ops.length}</span>
-            modification{ops.length > 1 ? 's' : ''} en attente
-            {activeTab !== 'revision' && (
-              <button className="link" onClick={() => setTab('revision')}>
-                Voir le détail
+            pending change{ops.length > 1 ? 's' : ''}
+            {activeTab !== 'review' && (
+              <button className="link" onClick={() => setTab('review')}>
+                See the details
               </button>
             )}
           </div>
           <div className="applybar-actions">
             <Button icon={Undo2} onClick={() => setOps([])} disabled={saving}>
-              Tout annuler
+              Cancel all
             </Button>
             <Button
               variant="primary"
               icon={RefreshCw}
               loading={saving}
-              onClick={() => apply('Comparaison recalculée — rapport PDF régénéré')}
+              onClick={() => apply('Comparison and PDF report updated')}
             >
-              Enregistrer et recalculer
+              Save and recalculate
             </Button>
           </div>
         </div>
@@ -229,7 +228,7 @@ export default function AnalysisPage() {
         <div className="overlay">
           <div className="overlay-box">
             <Spinner size={22} />
-            <span>Rapprochement rejoué sous vos révisions…</span>
+            <span>Replaying the comparison with your decisions…</span>
           </div>
         </div>
       )}

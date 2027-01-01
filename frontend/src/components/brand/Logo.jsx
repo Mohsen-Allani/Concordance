@@ -1,5 +1,4 @@
-/* Logo : deux cercles qui se recouvrent (la concordance de deux pièces)
- * et une coche ambre (le contrôle). */
+/* Logo: two circles that overlap (two documents that agree) and an amber tick (the check). */
 export function LogoMark({ size = 34 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="logo-mark">
@@ -23,7 +22,7 @@ export default function Logo({ light = false, size = 34, subtitle = true }) {
       <LogoMark size={size} />
       <span className="logo-text">
         <span className="logo-name">Concordance</span>
-        {subtitle && <span className="logo-sub">BC · BL · Facture</span>}
+        {subtitle && <span className="logo-sub">PO · DN · Invoice</span>}
       </span>
     </span>
   );

@@ -21,24 +21,24 @@ import { Spinner } from '../components/ui/Feedback.jsx';
 const MAX_BYTES = 20 * 1024 * 1024;
 const JOB_KEY = 'concordance.job';
 
-// Les cinq étapes publiées par le backend (webapp/jobs.py).
+// The five steps reported by the backend (webapp/jobs.py).
 const STEPS = [
-  { title: 'Lecture du document', text: 'Découpage, rendu des pages, prétraitement des scans' },
-  { title: 'Identification des pages', text: 'Bon de commande, bon de livraison, facture' },
-  { title: 'Extraction des données', text: 'En-têtes, lignes de produits, totaux' },
-  { title: 'Contrôle et validation', text: 'Cohérence arithmétique des montants' },
-  { title: 'Comparaison des documents', text: 'Rapprochement ligne à ligne' },
+  { title: 'Reading the document', text: 'Pages split and rendered, scans cleaned' },
+  { title: 'Identifying the pages', text: 'Purchase order, delivery note or invoice' },
+  { title: 'Extracting the data', text: 'Headers, product lines, totals' },
+  { title: 'Checking the amounts', text: 'Does every document add up?' },
+  { title: 'Comparing the documents', text: 'Line by line' },
 ];
 
-/* Explication des erreurs du modèle, sans toucher au message d'origine. */
+/* Explains the errors of the model; the original message stays visible. */
 function errorHint(msg = '') {
   if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-    return "Le quota de l'API Gemini est épuisé pour ce modèle. Attendez la réinitialisation, changez GEMINI_MODEL dans .env ou activez la facturation du projet Google.";
+    return "The Gemini quota of this model is used up. Wait for its reset, change GEMINI_MODEL in .env or turn on billing for the Google project.";
   }
   if (msg.includes('503') || msg.includes('UNAVAILABLE')) {
-    return 'Le modèle Gemini est momentanément saturé chez Google. Réessayez dans quelques minutes ou choisissez un autre modèle (GEMINI_MODEL).';
+    return 'The Gemini model is overloaded for the moment. Try again in a few minutes or choose another model (GEMINI_MODEL).';
   }
-  if (msg.includes('GEMINI_API_KEY')) return 'La clé GEMINI_API_KEY est absente du fichier .env.';
+  if (msg.includes('GEMINI_API_KEY')) return 'GEMINI_API_KEY is missing from the .env file.';
   return null;
 }
 
@@ -68,14 +68,14 @@ export default function NewAnalysisPage() {
   const [startedAt, setStartedAt] = useState(null);
   const elapsed = useElapsed(phase === 'running' || phase === 'uploading' ? startedAt : null);
 
-  /* Reprise d'un traitement en cours après un changement de page. */
+  /* Picks up a running analysis after a page change. */
   useEffect(() => {
     const saved = sessionStorage.getItem(JOB_KEY);
     if (!saved) return;
     try {
       const { id, name, size, started } = JSON.parse(saved);
       setFile({ name, size });
-      setJob({ id, etape: 0, detail: 'Reprise du suivi…' });
+      setJob({ id, step: 0, detail: 'Checking the progress…' });
       setStartedAt(started);
       setPhase('running');
     } catch {
@@ -83,7 +83,7 @@ export default function NewAnalysisPage() {
     }
   }, []);
 
-  /* Sondage de la progression. */
+  /* Asks the server for the progress. */
   useEffect(() => {
     if (phase !== 'running' || !job?.id) return undefined;
     let stop = false;
@@ -93,25 +93,25 @@ export default function NewAnalysisPage() {
         const j = await getJob(job.id);
         if (stop) return;
         setJob(j);
-        if (j.statut === 'terminé') {
+        if (j.status === 'completed') {
           sessionStorage.removeItem(JOB_KEY);
           setPhase('done');
-          if (j.resume?.status === 'hors périmètre') toast.error('Document hors périmètre — voir le détail');
-          else toast.success('Analyse terminée');
-          if (j.id_analyse) setTimeout(() => navigate(`/app/analyses/${j.id_analyse}`), 900);
+          if (j.out_of_scope) toast.error('Document out of scope, see the details');
+          else toast.success('Analysis completed');
+          if (j.analysis_id) setTimeout(() => navigate(`/app/analyses/${j.analysis_id}`), 900);
           return;
         }
-        if (j.statut === 'erreur') {
+        if (j.status === 'failed') {
           sessionStorage.removeItem(JOB_KEY);
-          setError(j.erreur || 'Le traitement a échoué');
+          setError(j.error || 'The analysis failed');
           setPhase('failed');
           return;
         }
       } catch (e) {
         if (stop) return;
-        // 404 : le serveur a redémarré, le suivi en mémoire est perdu
+        // 404: the server restarted and its progress in memory is lost
         sessionStorage.removeItem(JOB_KEY);
-        setError(e.status === 404 ? 'Suivi perdu (le serveur a redémarré). Consultez l’historique.' : e.message);
+        setError(e.status === 404 ? 'Progress lost (the server restarted). See the history.' : e.message);
         setPhase('failed');
         return;
       }
@@ -128,11 +128,11 @@ export default function NewAnalysisPage() {
     async (f) => {
       if (!f) return;
       if (f.type !== 'application/pdf' && !f.name.toLowerCase().endsWith('.pdf')) {
-        toast.error('Seul un document PDF est accepté');
+        toast.error('Only a PDF document is accepted');
         return;
       }
       if (f.size > MAX_BYTES) {
-        toast.error('Fichier trop volumineux (20 Mo maximum)');
+        toast.error('File too large (20 MB maximum)');
         return;
       }
       setFile({ name: f.name, size: f.size });
@@ -143,7 +143,7 @@ export default function NewAnalysisPage() {
       try {
         const res = await uploadAnalysis(f);
         sessionStorage.setItem(JOB_KEY, JSON.stringify({ id: res.job, name: f.name, size: f.size, started }));
-        setJob({ id: res.job, etape: 0, detail: "En file d'attente…" });
+        setJob({ id: res.job, step: 0, detail: 'Waiting…' });
         setPhase('running');
       } catch (e) {
         setError(e.message);
@@ -161,7 +161,7 @@ export default function NewAnalysisPage() {
     setError('');
   }
 
-  const current = job?.etape || 0;
+  const current = job?.step || 0;
   const stepState = (i) => {
     const n = i + 1;
     if (phase === 'done' || n < current) return 'done';
@@ -175,8 +175,8 @@ export default function NewAnalysisPage() {
     <div className="page">
       <PageHeader
         eyebrow="Analyses"
-        title="Nouvelle analyse"
-        subtitle="Déposez un PDF regroupant le bon de commande et au moins un bon de livraison ou une facture."
+        title="New analysis"
+        subtitle="Upload one PDF with the purchase order and at least one delivery note or invoice."
       />
 
       <div className="grid-2-1">
@@ -212,15 +212,15 @@ export default function NewAnalysisPage() {
               <span className="dropzone-icon">
                 <UploadCloud size={28} />
               </span>
-              <h3>Glissez votre PDF ici</h3>
+              <h3>Drop your PDF here</h3>
               <p>
-                ou <span className="link">parcourez vos dossiers</span>
+                or <span className="link">browse your folders</span>
               </p>
-              <span className="dropzone-hint">Un seul fichier PDF · natif ou scanné · 20 Mo maximum</span>
+              <span className="dropzone-hint">One PDF file · native or scanned · 20 MB maximum</span>
             </div>
           ) : (
             <Card
-              title={phase === 'done' ? 'Analyse terminée' : phase === 'failed' ? 'Échec du traitement' : 'Analyse en cours'}
+              title={phase === 'done' ? 'Analysis completed' : phase === 'failed' ? 'Analysis failed' : 'Analysis running'}
               actions={elapsed && <span className="elapsed">{elapsed}</span>}
             >
               <div className="filechip">
@@ -260,10 +260,10 @@ export default function NewAnalysisPage() {
                 <div className="alert alert-err">
                   <AlertTriangle size={18} />
                   <div>
-                    <strong>Le traitement a échoué</strong>
+                    <strong>The analysis failed</strong>
                     {hint && <p className="alert-hint">{hint}</p>}
                     <details>
-                      <summary>Message technique</summary>
+                      <summary>Technical message</summary>
                       <code className="alert-code">{error}</code>
                     </details>
                   </div>
@@ -273,17 +273,17 @@ export default function NewAnalysisPage() {
               <div className="card-footer-actions">
                 {phase === 'failed' && (
                   <Button icon={RotateCcw} onClick={reset}>
-                    Déposer un autre fichier
+                    Upload another file
                   </Button>
                 )}
-                {phase === 'done' && job?.id_analyse && (
-                  <Button variant="primary" icon={ArrowRight} onClick={() => navigate(`/app/analyses/${job.id_analyse}`)}>
-                    Voir le résultat
+                {phase === 'done' && job?.analysis_id && (
+                  <Button variant="primary" icon={ArrowRight} onClick={() => navigate(`/app/analyses/${job.analysis_id}`)}>
+                    See the result
                   </Button>
                 )}
                 {(phase === 'running' || phase === 'uploading') && (
                   <span className="text-muted small">
-                    Vous pouvez quitter cette page : le traitement continue sur le serveur.
+                    You can leave this page: the analysis goes on on the server.
                   </span>
                 )}
               </div>
@@ -291,28 +291,28 @@ export default function NewAnalysisPage() {
           )}
         </div>
 
-        <Card title="Avant de déposer" icon={Info}>
+        <Card title="Before you upload" icon={Info}>
           <ul className="checklist">
             <li>
               <Check size={15} />
-              <span><b>Un bon de commande</b> est obligatoire : c'est la référence de toutes les comparaisons.</span>
+              <span><b>A purchase order</b> is required: everything is compared with it.</span>
             </li>
             <li>
               <Check size={15} />
-              <span>Au moins <b>un bon de livraison ou une facture</b> dans le même PDF.</span>
+              <span>At least <b>one delivery note or invoice</b> in the same PDF.</span>
             </li>
             <li>
               <Check size={15} />
-              <span>Les pages scannées sont redressées et nettoyées automatiquement.</span>
+              <span>Scanned pages are straightened and cleaned automatically.</span>
             </li>
             <li>
               <Check size={15} />
-              <span>Toute page non reconnue place l'analyse <b>hors périmètre</b>.</span>
+              <span>A page that is not recognised puts the analysis <b>out of scope</b>.</span>
             </li>
           </ul>
           <div className="note">
-            Durée indicative : 1 à 3 minutes selon le nombre de pages. Chaque page et chaque
-            document font l'objet d'un appel au modèle d'extraction.
+            Usually 1 to 3 minutes, depending on the number of pages: the model is called
+            once per page and once per document.
           </div>
         </Card>
       </div>

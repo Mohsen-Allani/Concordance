@@ -1,19 +1,19 @@
-"""Écriture d'une analyse complète en base (L9).
+"""Writing an analysis to the database (L9).
 
-Une seule transaction par analyse : soit tout est enregistré, soit rien.
-Les fichiers JSON de outputs/ restent des artefacts de débogage ; la base
-devient la source de vérité pour l'historique (BF11).
+One transaction per analysis: everything is saved, or nothing. The `fill_*`
+functions copy the result of the pipeline into the tables; the first save and the
+human review use the same ones.
 """
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from .models import Analyse, Document, LigneProduit, Rapport, Resultat
+from .models import Analysis, Document, ProductLine, Report, Result
 from .session import new_session
 
 
 def to_decimal(v):
-    """Les documents corrigés portent des Decimal sérialisés en chaînes."""
+    """Validated documents carry Decimals written as text."""
     if v is None or isinstance(v, Decimal):
         return v
     try:
@@ -22,94 +22,105 @@ def to_decimal(v):
         return None
 
 
-def save_analysis(summary: dict, doc_details: list[dict],
-                  comparison: dict | None, statut: str,
-                  id_utilisateur: int | None = None) -> int:
-    """Enregistre l'analyse et renvoie son id.
-
-    summary       : dict produit par process_pdf
-    doc_details   : par document : type, est_scanne, extraction_brute (L5),
-                    validation (rapport L7 sérialisé), document (corrigé, L7)
-    comparison    : sortie complète de L8 (ou None)
-    id_utilisateur: auteur de l'analyse (BF1) — None depuis la ligne de commande
-    """
-    with new_session() as session, session.begin():
-        analyse = Analyse(
-            nom_fichier=summary["pdf"],
-            statut=statut,
-            id_utilisateur=id_utilisateur,
-            nb_pages=summary.get("pages"),
-            erreurs=summary.get("errors") or None,
-            comparaison=comparison,
-        )
-
-        scores = []
-        for d in doc_details:
-            corrected = d.get("document") or {}
-            validation = d.get("validation") or {}
-            fournisseur = (corrected.get("fournisseur") or {}).get("nom")
-            client = (corrected.get("client") or {}).get("nom")
-            doc = Document(
-                type_document=d["type"],
-                numero=corrected.get("numero"),
-                date_document=to_date(corrected.get("date")),
-                fournisseur=fournisseur,
-                client=client,
-                devise=corrected.get("devise"),
-                est_scanne=d.get("est_scanne"),
-                verdict=validation.get("verdict"),
-                score_confiance=validation.get("confidence"),
-                extraction_brute=d.get("extraction_brute"),
-                validation=validation,
-            )
-            if validation.get("confidence") is not None:
-                scores.append(validation["confidence"])
-            for i, l in enumerate(corrected.get("lignes") or [], start=1):
-                doc.lignes.append(LigneProduit(
-                    position=i,
-                    reference=l.get("reference"),
-                    designation=l.get("designation"),
-                    unite=l.get("unite"),
-                    quantite=to_decimal(l.get("quantite")),
-                    prix_unitaire_ht=to_decimal(l.get("prixUnitaireHT")),
-                    taux_remise=to_decimal(l.get("tauxRemise")),
-                    montant_ht=to_decimal(l.get("montantHT")),
-                ))
-            analyse.documents.append(doc)
-
-        if scores:
-            analyse.score_confiance = min(scores)
-
-        if comparison:
-            for p in comparison.get("produits", []):
-                analyse.resultats.append(Resultat(
-                    cle_produit=p.get("cle"),
-                    reference=p.get("reference"),
-                    designation=p.get("designation"),
-                    statut=p.get("statut") or "non comparable",
-                    detail={"paires": p.get("paires"),
-                            "origines": p.get("origines")},
-                ))
-
-        if summary.get("rapport"):
-            t = (comparison or {}).get("totaux") or {}
-            analyse.rapport = Rapport(
-                chemin_fichier=summary["rapport"],
-                nb_conformes=t.get("conformes"),
-                nb_ecarts=t.get("ecarts"),
-                nb_ambigus=t.get("ambigus"),
-            )
-
-        session.add(analyse)
-        session.flush()
-        return analyse.id_analyse
-
-
 def to_date(v):
-    """Le document corrigé porte des dates ISO (chaînes) ou des objets date."""
-    if v is None or hasattr(v, "isoformat") and not isinstance(v, str):
+    """Validated documents carry ISO dates written as text."""
+    if v is None or hasattr(v, "isoformat"):
         return v
     try:
         return date.fromisoformat(str(v))
     except ValueError:
         return None
+
+
+def fill_document(doc: Document, validation: dict, originals: dict | None = None) -> None:
+    """Fields and lines of a document, from its validation report (L7).
+
+    `originals`: {line index -> {field -> value before correction}}."""
+    corrected = validation.get("corrected_document") or {}
+    originals = originals or {}
+    doc.validation = validation
+    doc.verdict = validation.get("verdict")
+    doc.confidence = validation.get("confidence")
+    doc.number = corrected.get("number")
+    doc.document_date = to_date(corrected.get("date"))
+    doc.supplier = (corrected.get("supplier") or {}).get("name")
+    doc.customer = (corrected.get("customer") or {}).get("name")
+    doc.currency = corrected.get("currency")
+    doc.lines = [
+        ProductLine(
+            position=i + 1,
+            reference=line.get("reference"),
+            description=line.get("description"),
+            unit=line.get("unit"),
+            quantity=to_decimal(line.get("quantity")),
+            unit_price=to_decimal(line.get("unitPrice")),
+            discount_rate=to_decimal(line.get("discountRate")),
+            amount=to_decimal(line.get("amount")),
+            corrected=i in originals,
+            original_values=originals.get(i),
+        )
+        for i, line in enumerate(corrected.get("lines") or [])
+    ]
+
+
+def fill_comparison(analysis: Analysis, comparison: dict | None) -> None:
+    """Comparison (L8) and its products, and the lowest confidence score."""
+    analysis.comparison = comparison
+    analysis.results = [
+        Result(
+            product_key=p["key"],
+            reference=p["reference"],
+            description=p["description"],
+            status=p["status"],
+            pairs=p["pairs"],
+        )
+        for p in (comparison or {}).get("products", [])
+    ]
+    scores = [d.confidence for d in analysis.documents if d.confidence is not None]
+    if scores:
+        analysis.confidence = min(scores)
+
+
+def fill_report(analysis: Analysis, file_path: str | None) -> None:
+    """Path and counts of the PDF report, if there is one."""
+    if not file_path:
+        return
+    totals = (analysis.comparison or {}).get("totals") or {}
+    if analysis.report is None:
+        analysis.report = Report()
+    analysis.report.file_path = file_path
+    analysis.report.match_count = totals.get("matches")
+    analysis.report.mismatch_count = totals.get("mismatches")
+    analysis.report.ambiguous_count = totals.get("ambiguous")
+
+
+def save_analysis(summary: dict, doc_details: list[dict],
+                  comparison: dict | None, status: str,
+                  user_id: int | None = None) -> int:
+    """Save the analysis and return its id.
+
+    summary      dict returned by process_pdf
+    doc_details  for each document: type, is_scanned, raw_extraction (L5),
+                 validation (report of L7)
+    comparison   full output of L8, or None
+    user_id      author of the analysis, None from the command line
+    """
+    with new_session() as session, session.begin():
+        analysis = Analysis(
+            file_name=summary["pdf"],
+            status=status,
+            user_id=user_id,
+            page_count=summary.get("pages"),
+            errors=summary.get("errors") or None,
+        )
+        for d in doc_details:
+            doc = Document(document_type=d["type"], is_scanned=d.get("is_scanned"),
+                           raw_extraction=d.get("raw_extraction"))
+            fill_document(doc, d.get("validation") or {})
+            analysis.documents.append(doc)
+        fill_comparison(analysis, comparison)
+        fill_report(analysis, summary.get("report"))
+
+        session.add(analysis)
+        session.flush()
+        return analysis.analysis_id

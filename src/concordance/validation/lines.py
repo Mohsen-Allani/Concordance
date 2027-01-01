@@ -1,10 +1,9 @@
-"""Contrôle ligne à ligne.
+"""Check of each line.
 
-Relation vérifiée : quantité x prixUnitaireHT x (1 - tauxRemise) = montantHT.
-Quand aucune remise n'est étiquetée mais que les lignes s'écartent
-systématiquement du produit brut, une remise implicite est déduite — à
-condition que les lignes soient d'accord entre elles, l'accord étant jugé
-avec l'incertitude d'arrondi propre à chaque ligne et non avec un seuil fixe.
+Relation checked: quantity x unitPrice x (1 - discountRate) = amount.
+When no discount is printed but all the lines are below the gross product, an implicit
+discount is deduced, provided that the lines agree with each other. The agreement is
+judged with the rounding uncertainty of each line, not with a fixed threshold.
 """
 
 from dataclasses import dataclass, field
@@ -16,14 +15,14 @@ from .tolerance import q3, ratio
 
 @dataclass
 class LineSums:
-    gross: Decimal = None          # Σ quantité x prix unitaire (None si incalculable)
-    net: Decimal = None            # Σ montantHT (None si incalculable)
-    quantity: Decimal = Decimal(0)  # Σ |quantité| : sert à propager l'arrondi des PU
-    count: int = 0                 # nombre de lignes
-    checked: int = 0               # lignes dont la relation a pu être testée
-    unreconciled: int = 0          # lignes testées et fausses
+    gross: Decimal = None          # Σ quantity x unit price (None if unknown)
+    net: Decimal = None            # Σ amount (None if unknown)
+    quantity: Decimal = Decimal(0)  # Σ |quantity|, to carry the rounding of prices
+    count: int = 0                 # number of lines
+    checked: int = 0               # lines whose relation could be tested
+    unreconciled: int = 0          # lines tested and wrong
     ratios: list = field(default_factory=list)
-    filled: Decimal = Decimal(0)   # taux de remplissage moyen des cellules
+    filled: Decimal = Decimal(0)   # share of the cells that are filled
 
 
 def _median(xs):
@@ -40,19 +39,19 @@ def _rel_change(old, new, floor):
 
 
 def consensus_discount(lines, tol):
-    """Taux de remise implicite commun aux lignes, ou None si elles divergent.
+    """Implicit discount rate shared by the lines, or None if they disagree.
 
-    Retourne (taux, observations, dispersion) où chaque observation est
-    (index, taux impliqué, incertitude de ce taux)."""
+    Returns (rate, observations, spread); each observation is
+    (index, implied rate, uncertainty of that rate)."""
     implied = []
     for i, ln in enumerate(lines, 1):
-        q, pu, mt = ln.get("quantite"), ln.get("prixUnitaireHT"), ln.get("montantHT")
-        if ln.get("tauxRemise") is not None or None in (q, pu, mt):
+        q, price, amount = ln.get("quantity"), ln.get("unitPrice"), ln.get("amount")
+        if ln.get("discountRate") is not None or None in (q, price, amount):
             continue
-        gross = q * pu
+        gross = q * price
         if gross <= 0:
             continue
-        pct = (gross - mt) / gross * 100
+        pct = (gross - amount) / gross * 100
         slack = tol.scaled(q, gross) / gross * 100
         implied.append((i, pct, slack))
 
@@ -70,10 +69,10 @@ def consensus_discount(lines, tol):
 
 
 def reconcile_lines(lines, rate, tol, monetary=True):
-    """Teste chaque ligne et propose la correction la moins coûteuse.
+    """Test each line and suggest the cheapest correction.
 
-    La correction retenue est celle qui demande le plus faible changement
-    RELATIF de la valeur lue, sans préjuger du champ fautif."""
+    The correction suggested is the one that needs the smallest RELATIVE change of the
+    value read, without assuming which field is wrong."""
     checks = []
     sums = LineSums(count=len(lines))
     gross_sum, net_sum = Decimal(0), Decimal(0)
@@ -81,42 +80,42 @@ def reconcile_lines(lines, rate, tol, monetary=True):
     cells, cells_filled = 0, 0
 
     for i, ln in enumerate(lines, 1):
-        q, pu, mt = ln.get("quantite"), ln.get("prixUnitaireHT"), ln.get("montantHT")
-        rem = ln.get("tauxRemise")
+        q, price, amount = ln.get("quantity"), ln.get("unitPrice"), ln.get("amount")
+        discount = ln.get("discountRate")
 
-        for f in ("designation", "quantite"):
+        for f in ("description", "quantity"):
             cells += 1
             cells_filled += 1 if ln.get(f) not in (None, "", []) else 0
-        if ln.get("reference") or ln.get("referencesDansDesignation"):
+        if ln.get("reference") or ln.get("embeddedReferences"):
             cells_filled += 1
         cells += 1
 
-        if q is None or pu is None:
+        if q is None or price is None:
             gross_ok = False
         else:
-            gross_sum += q * pu
+            gross_sum += q * price
             sums.quantity += abs(q)
-        if mt is None:
+        if amount is None:
             net_ok = False
         else:
-            net_sum += mt
+            net_sum += amount
 
-        if None in (q, pu, mt):
-            missing = [f for f, v in (("quantite", q), ("prixUnitaireHT", pu),
-                                      ("montantHT", mt)) if v is None]
+        if None in (q, price, amount):
+            missing = [f for f, v in (("quantity", q), ("unitPrice", price),
+                                      ("amount", amount)) if v is None]
             if monetary or q is None:
-                checks.append(Check(f"ligne {i}", "warning",
-                                    f"non vérifiable, champ(s) absent(s) : {', '.join(missing)}"))
+                checks.append(Check(f"line {i}", "warning",
+                                    f"cannot be checked, missing field(s): {', '.join(missing)}"))
             continue
 
-        gross = q * pu
-        applied = rem if rem is not None else (rate if rate is not None else Decimal(0))
+        gross = q * price
+        applied = discount if discount is not None else (rate if rate is not None else Decimal(0))
         expected = gross * (1 - applied / 100)
         allowed = tol.scaled(q, gross)
         if applied:
-            allowed += tol.rate_slack(gross, rem if rem is not None else applied)
+            allowed += tol.rate_slack(gross, discount if discount is not None else applied)
 
-        r = ratio(expected, mt, allowed)
+        r = ratio(expected, amount, allowed)
         sums.checked += 1
         sums.ratios.append(r)
         if r is not None and r <= 1:
@@ -125,26 +124,26 @@ def reconcile_lines(lines, rate, tol, monetary=True):
         floor = tol.quantum
         cands = []
         if gross > 0:
-            cands.append(("montantHT", expected, _rel_change(mt, expected, floor)))
+            cands.append(("amount", expected, _rel_change(amount, expected, floor)))
         factor = 1 - applied / 100
-        if pu and factor:
-            v = mt / (pu * factor)
-            cands.append(("quantite", v, _rel_change(q, v, Decimal(1))))
+        if price and factor:
+            v = amount / (price * factor)
+            cands.append(("quantity", v, _rel_change(q, v, Decimal(1))))
         if q and factor:
-            v = mt / (q * factor)
-            cands.append(("prixUnitaireHT", v, _rel_change(pu, v, floor)))
+            v = amount / (q * factor)
+            cands.append(("unitPrice", v, _rel_change(price, v, floor)))
 
         if cands:
             cands.sort(key=lambda c: c[2])
             fld, val, cost = cands[0]
             checks.append(Check(
-                f"ligne {i}", "warning",
-                f"{q} x {pu} - {q3(applied)}% = {q3(expected)} ≠ {mt} "
-                f"(écart {q3(r)}x la tolérance) ; correction la moins coûteuse "
-                f"{fld} = {q3(val)} ({q3(cost * 100)}% de la valeur lue)"))
+                f"line {i}", "warning",
+                f"{q} x {price} - {q3(applied)}% = {q3(expected)} ≠ {amount} "
+                f"(gap {q3(r)}x the tolerance); cheapest correction "
+                f"{fld} = {q3(val)} ({q3(cost * 100)}% of the value read)"))
         else:
-            checks.append(Check(f"ligne {i}", "error",
-                                f"incohérente et non reconstructible ({q} x {pu} ≠ {mt})"))
+            checks.append(Check(f"line {i}", "error",
+                                f"inconsistent and cannot be rebuilt ({q} x {price} ≠ {amount})"))
         sums.unreconciled += 1
 
     sums.gross = gross_sum if gross_ok else None

@@ -1,4 +1,4 @@
-"""Validation arithmétique (L7) : solveur, remise implicite, certification, score."""
+"""Arithmetic validation (L7): solver, implicit discount, certification, score."""
 
 import copy
 from decimal import Decimal
@@ -7,116 +7,111 @@ from concordance.stages.normalization import normalize_document
 from concordance.validation import validate_document
 from concordance.validation.tolerance import Tolerance, infer_quantum, quality, ratio
 
-from .data import NATIVE_EXTRACTIONS, SCENARIO_BC, ligne
+from .data import NATIVE_EXTRACTIONS, SCENARIO_PO, line
 
 
-def valider(raw, doc_type="BC"):
+def validate(raw, doc_type="PO"):
     return validate_document(normalize_document(copy.deepcopy(raw)), doc_type)
 
 
-def statuts(report):
+def statuses(report):
     return {c.name: c.status for c in report.checks}
 
 
-def test_document_coherent_est_certifie():
-    r = valider(NATIVE_EXTRACTIONS["BonCommandeExtrait"])
+def test_consistent_document_is_certified():
+    r = validate(NATIVE_EXTRACTIONS["PurchaseOrderExtract"])
     assert r.verdict == "ok"
     assert r.certificate["certified"] is True
-    assert r.certificate["relations_échec"] == 0
+    assert r.certificate["relations_failed"] == 0
     assert r.confidence > 0.9
 
 
-def test_bc_du_scenario_est_valide():
-    r = valider(SCENARIO_BC)
+def test_po_of_the_scenario_is_valid():
+    r = validate(SCENARIO_PO)
     assert r.verdict == "ok" and r.certificate["certified"]
 
 
-def test_ligne_incoherente_est_signalee_avec_correction_proposee():
-    raw = copy.deepcopy(SCENARIO_BC)
-    raw["lignes"][1]["montantHT"] = "385,600"            # 24 x 11,900 = 285,600
-    r = valider(raw)
+def test_inconsistent_line_is_reported_with_a_correction():
+    raw = copy.deepcopy(SCENARIO_PO)
+    raw["lines"][1]["amount"] = "385,600"            # 24 x 11.900 = 285.600
+    r = validate(raw)
     assert r.verdict == "review"
-    assert statuts(r)["ligne 2"] == "warning"
-    assert "montantHT = 285.600" in next(c.message for c in r.checks if c.name == "ligne 2")
+    assert statuses(r)["line 2"] == "warning"
+    assert "amount = 285.600" in next(c.message for c in r.checks if c.name == "line 2")
 
 
-def test_total_ht_faux_est_detecte():
-    raw = copy.deepcopy(SCENARIO_BC)
-    raw["totaux"]["totalHT"] = "500,000"
-    raw["totaux"]["netHT"] = "500,000"
-    r = valider(raw)
+def test_wrong_subtotal_is_detected():
+    raw = copy.deepcopy(SCENARIO_PO)
+    raw["totals"].update(subtotal="500,000", netSubtotal="500,000")
+    r = validate(raw)
     assert r.verdict in ("review", "corrected")
-    assert r.certificate["relations_échec"] >= 1 or r.suggestions
+    assert r.certificate["relations_failed"] >= 1 or r.suggestions
 
 
-def test_total_manquant_est_reconstruit():
-    raw = copy.deepcopy(SCENARIO_BC)
-    raw["totaux"] = {k: None for k in raw["totaux"]}
-    raw["totaux"]["netHT"] = "432,400"
-    r = valider(raw)
-    assert r.recovered.get("totalHT") == Decimal("432.400")
+def test_missing_total_is_rebuilt():
+    raw = copy.deepcopy(SCENARIO_PO)
+    raw["totals"]["subtotal"] = None
+    assert validate(raw).recovered.get("subtotal") == Decimal("432.400")
 
 
-def test_remise_implicite_est_retrouvee_puis_propagee():
-    """Trois lignes remisées de 10 % sans colonne de remise : le consensus des
-    lignes suffit à déduire le taux, qui est propagé."""
-    raw = {"numero": "R1", "date": "01/01/2026",
-           "fournisseur": {"nom": "F"}, "client": {"nom": "C"}, "devise": "TND",
-           "lignes": [ligne("A", "ART A", "10", "100,000", "900,000"),
-                      ligne("B", "ART B", "5", "40,000", "180,000"),
-                      ligne("C", "ART C", "2", "50,000", "90,000")],
-           "totaux": {"totalHT": "1 300,000", "netHT": "1 170,000"}}
-    r = valider(raw)
-    assert statuts(r)["remise lignes"] == "recovered"
-    assert r.recovered["tauxRemise"] == Decimal("10.000")
-    assert all(ln["tauxRemise"] == Decimal("10.000") for ln in r.corrected_document["lignes"])
+def test_implicit_discount_is_found_and_written_on_the_lines():
+    """Three lines with 10% off and no discount column: their agreement is enough to
+    deduce the rate."""
+    raw = {"number": "R1", "date": "01/01/2026",
+           "supplier": {"name": "S"}, "customer": {"name": "C"}, "currency": "TND",
+           "lines": [line("A", "ITEM A", "10", "100,000", "900,000"),
+                     line("B", "ITEM B", "5", "40,000", "180,000"),
+                     line("C", "ITEM C", "2", "50,000", "90,000")],
+           "totals": {"subtotal": "1 300,000", "netSubtotal": "1 170,000"}}
+    r = validate(raw)
+    assert statuses(r)["line discounts"] == "recovered"
+    assert r.recovered["discountRate"] == Decimal("10.000")
+    assert all(ln["discountRate"] == Decimal("10.000") for ln in r.corrected_document["lines"])
 
 
-def test_document_sans_numero_ni_lignes_est_a_reviser():
-    r = valider({"numero": None, "date": None, "fournisseur": {"nom": None},
-                 "client": {"nom": None}, "lignes": [], "totaux": {}})
+def test_document_without_number_or_lines_needs_a_review():
+    r = validate({"number": None, "date": None, "supplier": {"name": None},
+                  "customer": {"name": None}, "lines": [], "totals": {}})
     assert r.verdict == "review"
-    assert statuts(r)["numéro"] == "error" and statuts(r)["lignes"] == "error"
+    assert statuses(r)["number"] == "error" and statuses(r)["lines"] == "error"
 
 
-def test_bl_sans_contenu_arithmetique_n_a_rien_a_certifier():
-    r = valider(NATIVE_EXTRACTIONS["BonLivraisonExtrait"], "BL")
+def test_dn_without_amounts_has_nothing_to_certify():
+    r = validate(NATIVE_EXTRACTIONS["DeliveryNoteExtract"], "DN")
     assert r.certificate["applicable"] is False
     assert r.verdict == "ok"
 
 
-def test_validation_est_deterministe():
-    a = valider(SCENARIO_BC)
-    b = valider(SCENARIO_BC)
+def test_same_document_gives_the_same_result():
+    a, b = validate(SCENARIO_PO), validate(SCENARIO_PO)
     assert a.confidence == b.confidence and a.corrected_document == b.corrected_document
 
 
-def test_la_validation_ne_modifie_pas_l_entree():
-    raw = copy.deepcopy(SCENARIO_BC)
-    avant = copy.deepcopy(raw)
-    valider(raw)
-    assert raw == avant
+def test_the_input_is_not_modified():
+    document = normalize_document(SCENARIO_PO)
+    before = copy.deepcopy(document)
+    validate_document(document, "PO")
+    assert document == before
 
 
-# ------------------------------------------------------------------ tolérances
+# ------------------------------------------------------------------ tolerances
 
-def test_tolerance_deduite_de_la_precision_imprimee():
-    """Aucune tolérance monétaire n'est codée en dur : elle suit les décimales
-    imprimées dans le document."""
-    millimes = normalize_document({"lignes": [{"prixUnitaireHT": "0,185"}], "totaux": {}})
-    centimes = normalize_document({"lignes": [{"prixUnitaireHT": "85,50"}], "totaux": {}})
-    assert infer_quantum(millimes) == Decimal("0.001")
-    assert infer_quantum(centimes) == Decimal("0.01")
-    tol_fin, tol_gros = Tolerance(Decimal("0.001")), Tolerance(Decimal("0.01"))
-    assert tol_fin.terms(2, Decimal(100)) < tol_gros.terms(2, Decimal(100))
+def test_tolerance_follows_the_printed_precision():
+    """No tolerance is a fixed amount: it follows the decimals printed in the document."""
+    three = normalize_document({"lines": [{"unitPrice": "0,185"}], "totals": {}})
+    two = normalize_document({"lines": [{"unitPrice": "85,50"}], "totals": {}})
+    assert infer_quantum(three) == Decimal("0.001")
+    assert infer_quantum(two) == Decimal("0.01")
+    fine, coarse = Tolerance(Decimal("0.001")), Tolerance(Decimal("0.01"))
+    assert fine.terms(2, Decimal(100)) < coarse.terms(2, Decimal(100))
 
 
-def test_tolerance_relative_aux_gros_montants():
+def test_tolerance_grows_with_the_amount():
     tol = Tolerance(Decimal("0.01"))
     assert tol.terms(2, Decimal(120000)) > tol.terms(2, Decimal(12))
 
 
-def test_ratio_et_qualite():
+def test_ratio_and_quality():
     assert quality(ratio(Decimal(10), Decimal(10), Decimal("0.05"))) == 1
     assert quality(ratio(Decimal(10), Decimal(10.5), Decimal("0.05"))) < Decimal("0.2")
     assert ratio(None, Decimal(1), Decimal(1)) is None

@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Building2, FileText, Info } from 'lucide-react';
 
 import { DOC, DOC_TYPES, l7Verdict, productStatus } from '../../lib/status.js';
-import { fmtDate, fmtMoney, fmtRate } from '../../lib/format.js';
+import { fmtDate, fmtMoney, fmtRate, plural } from '../../lib/format.js';
 import { TOTAL_FIELDS, docByType, documentLines, gapFields, lineNo } from '../../lib/comparison.js';
 
 import { Card } from '../../components/ui/Card.jsx';
@@ -13,29 +13,29 @@ import { LineActions, LineTable } from './shared.jsx';
 
 function situation(entry) {
   const { context: cx } = entry;
-  if (cx.kind === 'bc') {
-    const s = productStatus(cx.statut);
+  if (cx.kind === 'po') {
+    const s = productStatus(cx.status);
     return <Badge tone={s.tone}>{s.label}</Badge>;
   }
   if (cx.kind === 'matched') {
-    const s = productStatus(cx.statut);
+    const s = productStatus(cx.status);
     return (
       <span className="situation">
         <Badge tone={s.tone}>{s.label}</Badge>
-        <small>BC l. {lineNo(cx.bcOrigin)}</small>
+        <small>PO line {lineNo(cx.poOrigin)}</small>
       </span>
     );
   }
   if (cx.kind === 'ambiguous') {
     return (
       <span className="situation">
-        <Badge tone="warn">À trancher</Badge>
-        <small>candidate BC l. {lineNo(cx.bcOrigin)}</small>
+        <Badge tone="warn">To settle</Badge>
+        <small>candidate for PO line {lineNo(cx.poOrigin)}</small>
       </span>
     );
   }
-  if (cx.kind === 'detached') return <Badge tone="edit">Détachée</Badge>;
-  return <Badge tone="err">Hors commande</Badge>;
+  if (cx.kind === 'detached') return <Badge tone="edit">Detached</Badge>;
+  return <Badge tone="err">Not ordered</Badge>;
 }
 
 function PartyBlock({ title, party }) {
@@ -43,10 +43,10 @@ function PartyBlock({ title, party }) {
     <div className="party-block">
       <div className="eyebrow">{title}</div>
       <dl className="kv-list">
-        <KeyValue label="Raison sociale">{party?.nom}</KeyValue>
-        <KeyValue label="Matricule fiscal" mono>{party?.matriculeFiscal}</KeyValue>
+        <KeyValue label="Name">{party?.name}</KeyValue>
+        <KeyValue label="Tax identifier" mono>{party?.taxId}</KeyValue>
         <KeyValue label="Code" mono>{party?.code}</KeyValue>
-        <KeyValue label="Adresse">{party?.adresse}</KeyValue>
+        <KeyValue label="Address">{party?.address}</KeyValue>
       </dl>
     </div>
   );
@@ -59,19 +59,19 @@ export default function DocumentsTab({ ctx }) {
   const type = present.includes(params.get('doc')) ? params.get('doc') : present[0];
 
   if (!type) {
-    return <Card><div className="table-empty">Aucun document extrait pour cette analyse.</div></Card>;
+    return <Card><div className="table-empty">No document was extracted in this analysis.</div></Card>;
   }
 
   const doc = docByType(a, type);
   const v = l7Verdict(doc.verdict);
-  const comparable = c && c.statut !== 'impossible';
+  const comparable = c && c.status !== 'impossible';
   const entries = comparable ? documentLines(c, type) : [];
 
-  // Champs en écart, rapportés aux lignes de ce document.
+  // Fields with a mismatch, for the lines of this document.
   const badByLine = new Map();
-  for (const p of comparable ? c.produits : []) {
-    const l = p.lignes?.[type];
-    if (l) badByLine.set((l.lignes_source || []).join(','), gapFields(p)[type]);
+  for (const p of comparable ? c.products : []) {
+    const l = p.lines?.[type];
+    if (l) badByLine.set((l.source_lines || []).join(','), gapFields(p)[type]);
   }
 
   const rows = entries.map((e) => ({
@@ -88,20 +88,20 @@ export default function DocumentsTab({ ctx }) {
         line={e.line}
         ctx={ctx}
         canDetach={e.context.kind !== 'detached'}
-        suggested={e.context.kind === 'ambiguous' ? e.context.bcOrigin : undefined}
-        currentBc={e.context.kind === 'matched' ? e.context.bcOrigin : undefined}
+        suggested={e.context.kind === 'ambiguous' ? e.context.poOrigin : undefined}
+        currentPo={e.context.kind === 'matched' ? e.context.poOrigin : undefined}
       />
     ),
   }));
 
-  const totals = TOTAL_FIELDS.filter(([f]) => doc.totaux?.[f] !== null && doc.totaux?.[f] !== undefined);
+  const totals = TOTAL_FIELDS.filter(([f]) => doc.totals?.[f] !== null && doc.totals?.[f] !== undefined);
 
   return (
     <div className="stack">
       <Tabs
         variant="pill"
         value={type}
-        onChange={(t) => setParams({ onglet: 'documents', doc: t }, { replace: true })}
+        onChange={(t) => setParams({ tab: 'documents', doc: t }, { replace: true })}
         tabs={present.map((t) => ({ key: t, label: DOC[t].label }))}
       />
 
@@ -109,35 +109,35 @@ export default function DocumentsTab({ ctx }) {
         <Card
           title={
             <span className="doc-title">
-              <DocTag type={type} /> {DOC[type].label} <span className="mono">{doc.numero || 'sans numéro'}</span>
+              <DocTag type={type} /> {DOC[type].label} <span className="mono">{doc.number || 'no number'}</span>
             </span>
           }
           icon={FileText}
         >
           <dl className="kv-grid">
             <KeyValue label="Date">{fmtDate(doc.date)}</KeyValue>
-            <KeyValue label="Devise">{doc.devise}</KeyValue>
-            <KeyValue label="Nature">{doc.est_scanne ? 'Document scanné (prétraité)' : 'PDF natif'}</KeyValue>
-            <KeyValue label="Lignes extraites">{doc.nb_lignes}</KeyValue>
-            <KeyValue label="Validation arithmétique">
+            <KeyValue label="Currency">{doc.currency}</KeyValue>
+            <KeyValue label="Type">{doc.is_scanned ? 'Scanned document (cleaned)' : 'Native PDF'}</KeyValue>
+            <KeyValue label="Lines read">{doc.line_count}</KeyValue>
+            <KeyValue label="Arithmetic check">
               <Badge tone={v.tone} title={v.hint}>{v.label}</Badge>
             </KeyValue>
-            <KeyValue label="Confiance">
-              <ConfidenceMeter value={doc.confiance} />
+            <KeyValue label="Confidence">
+              <ConfidenceMeter value={doc.confidence} />
             </KeyValue>
           </dl>
           {doc.verdict === 'review' && (
             <div className="alert alert-warn">
               <Info size={16} />
               <div>
-                Les montants de ce document ne se recoupent pas entièrement. Vérifiez les lignes
-                ci-dessous et corrigez une valeur mal lue avec le bouton crayon.
+                The amounts of this document do not add up. Check the lines below and
+                correct a value read wrongly with the pencil button.
               </div>
             </div>
           )}
         </Card>
 
-        <Card title="Totaux du document" padded={false}>
+        <Card title="Totals of the document" padded={false}>
           {totals.length ? (
             <table className="table table-compact">
               <tbody>
@@ -145,35 +145,35 @@ export default function DocumentsTab({ ctx }) {
                   <tr key={f}>
                     <td>{label}</td>
                     <td className="text-right mono cell-strong">
-                      {kind === 'rate' ? fmtRate(doc.totaux[f]) : fmtMoney(doc.totaux[f])}
+                      {kind === 'rate' ? fmtRate(doc.totals[f]) : fmtMoney(doc.totals[f])}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : (
-            <div className="table-empty">Aucun total sur ce document.</div>
+            <div className="table-empty">No total on this document.</div>
           )}
         </Card>
       </div>
 
       <Card title="Parties" icon={Building2}>
         <div className="grid-2">
-          <PartyBlock title="Fournisseur" party={doc.fournisseur} />
-          <PartyBlock title="Client" party={doc.client} />
+          <PartyBlock title="Supplier" party={doc.supplier} />
+          <PartyBlock title="Customer" party={doc.customer} />
         </div>
       </Card>
 
       <Card
-        title="Lignes du document"
-        subtitle={comparable ? `${rows.length} ligne(s) — avec leur situation dans le rapprochement` : undefined}
+        title="Lines of the document"
+        subtitle={comparable ? `${plural(rows.length, 'line')}, with their place in the matching` : undefined}
         padded={false}
       >
         {comparable ? (
           <LineTable rows={rows} ctx={ctx} showType={false} showStatus />
         ) : (
           <div className="table-empty">
-            Le détail des lignes n'est disponible que pour une analyse comparée.
+            The lines are shown only when the documents were compared.
           </div>
         )}
       </Card>

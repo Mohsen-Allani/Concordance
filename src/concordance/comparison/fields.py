@@ -1,100 +1,91 @@
-"""Comparaison de deux lignes déjà rapprochées.
+"""Comparison of two lines already matched.
 
-Rien n'est recalculé ni redérivé : les valeurs comparées sont celles que L7 a
-validées et, le cas échéant, reconstruites. Une remise non étiquetée a déjà été
-retrouvée en amont ; ici on compare ce qui est écrit.
+Nothing is calculated again: the values compared are those that L7 validated and,
+where needed, rebuilt.
 
-La comparaison est pilotée par la présence des champs, pas par le type du
-document. Un champ absent d'un côté rend son axe non comparable — ce n'est pas
-un écart. Un BL sans prix ne produit donc aucun écart de prix, sans qu'aucune
-règle propre au BL n'ait à être écrite.
+The comparison depends on which fields are present, not on the type of the
+document. A field absent on one side makes its axis not comparable, which is not a
+mismatch. A DN without prices therefore gives no price mismatch, without any rule
+written for the DN.
 """
 
 from decimal import Decimal
 
 from concordance.validation.tolerance import Tolerance, infer_quantum, quantum_of
 
-# Ordre d'affichage et correspondance avec le type de résultat persisté.
+# Display order, and type of each axis in the result.
 AXES = (
-    ("quantite", "QUANTITE"),
-    ("prixUnitaireHT", "PRIX"),
-    ("tauxRemise", "REMISE"),
-    ("montantHT", "MONTANT"),
+    ("quantity", "QUANTITY"),
+    ("unitPrice", "PRICE"),
+    ("discountRate", "DISCOUNT"),
+    ("amount", "AMOUNT"),
 )
 
-CONFORME = "conforme"
-ECART = "écart"
-NON_COMPARABLE = "non_comparable"
+MATCH = "match"
+MISMATCH = "mismatch"
+NOT_COMPARABLE = "not_comparable"
 
 
 def combined_tolerance(*docs):
-    """Tolérance commune à plusieurs documents : on retient le pas d'affichage
-    le plus grossier. Un document imprimé au centime ne peut pas être jugé avec
-    la finesse d'un document imprimé au millime."""
+    """Tolerance shared by several documents, from the coarsest printed precision: a
+    document printed to two decimals cannot be judged as finely as one printed to
+    three."""
     quanta = [infer_quantum(d) for d in docs if d]
     return Tolerance(max(quanta) if quanta else infer_quantum({}))
 
 
 def units_conflict(a, b):
-    """Vrai seulement si les deux unités sont connues et différentes. Une unité
-    absente d'un côté n'est qu'une information manquante ; deux unités
-    contradictoires rendent les quantités incomparables."""
-    return (a.unite_norm is not None and b.unite_norm is not None
-            and a.unite_norm != b.unite_norm)
+    """True only if both units are known and different. A unit absent on one side is
+    just missing information."""
+    return (a.unit_norm is not None and b.unit_norm is not None
+            and a.unit_norm != b.unit_norm)
 
 
-def _tolerance_for(champ, tol, a, b, reference):
-    if champ == "quantite":
-        return Decimal(0)                       # égalité stricte, valeur numérique
-    if champ == "tauxRemise":
+def _tolerance_for(field, tol, a, b):
+    if field == "quantity":
+        return Decimal(0)                       # strict equality
+    if field == "discountRate":
         return max(quantum_of(a, Decimal("0.01")), quantum_of(b, Decimal("0.01")))
-    return tol.terms(2, reference)              # deux valeurs imprimées face à face
+    return tol.terms(2, a)                      # two printed values face to face
 
 
-def compare_lines(ref, cmp_, tol):
-    """Retourne un axe de comparaison par champ, dans l'ordre d'affichage."""
-    conflit = units_conflict(ref, cmp_)
+def compare_lines(ref, other, tol):
+    """One comparison axis per field, in display order."""
+    conflict = units_conflict(ref, other)
     axes = []
-    for champ, type_resultat in AXES:
-        a, b = getattr(ref, champ), getattr(cmp_, champ)
-        axe = {
-            "champ": champ,
-            "type": type_resultat,
-            "valeurReference": a,
-            "valeurComparee": b,
-            "ecart": None,
+    for field, axis_type in AXES:
+        a, b = getattr(ref, field), getattr(other, field)
+        axis = {
+            "field": field,
+            "type": axis_type,
+            "reference_value": a,
+            "compared_value": b,
+            "gap": None,
             "tolerance": None,
-            "statut": NON_COMPARABLE,
-            "motif": None,
+            "status": NOT_COMPARABLE,
+            "reason": None,
         }
-        if champ == "quantite" and conflit:
-            axe["motif"] = (f"unités différentes : {ref.unite_norm} / {cmp_.unite_norm}")
-            axes.append(axe)
+        axes.append(axis)
+        if field == "quantity" and conflict:
+            axis["reason"] = f"different units: {ref.unit_norm} / {other.unit_norm}"
             continue
         if a is None or b is None:
-            axe["motif"] = "valeur absente d'un des deux documents"
-            axes.append(axe)
+            axis["reason"] = "value absent from one of the two documents"
             continue
-        limite = _tolerance_for(champ, tol, a, b, a)
-        ecart = abs(a - b)
-        axe["ecart"] = ecart
-        axe["ecart_signe"] = b - a          # comparé − référence : signe = sens
-        axe["tolerance"] = limite
-        axe["statut"] = CONFORME if ecart <= limite else ECART
-        # Une quantité livrée inférieure au BC est une livraison partielle —
-        # un fait courant du commerce ; une quantité supérieure est une
-        # sur-livraison, autrement plus grave. Même statut d'écart, mais la
-        # nature les distingue pour le rapport et l'interface.
-        if champ == "quantite" and axe["statut"] == ECART:
-            axe["nature"] = "SUR_LIVRAISON" if b > a else "SOUS_LIVRAISON"
-        axes.append(axe)
+        limit = _tolerance_for(field, tol, a, b)
+        gap = abs(a - b)
+        axis["gap"] = gap
+        axis["signed_gap"] = b - a          # compared - reference: the sign is the direction
+        axis["tolerance"] = limit
+        axis["status"] = MATCH if gap <= limit else MISMATCH
+        # Receiving less than ordered is a partial delivery, which is common;
+        # receiving more is more serious. Same status, but the nature separates them.
+        if field == "quantity" and axis["status"] == MISMATCH:
+            axis["nature"] = "OVER_DELIVERY" if b > a else "UNDER_DELIVERY"
     return axes
 
 
 def line_status(axes):
-    """Statut d'ensemble d'une paire de lignes."""
-    if any(a["statut"] == ECART for a in axes):
-        return ECART
-    if any(a["statut"] == CONFORME for a in axes):
-        return CONFORME
-    return NON_COMPARABLE
+    """Overall status of a pair of lines."""
+    statuses = {a["status"] for a in axes}
+    return next((s for s in (MISMATCH, MATCH) if s in statuses), NOT_COMPARABLE)

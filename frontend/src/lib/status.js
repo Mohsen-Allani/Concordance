@@ -1,81 +1,81 @@
-/* Traduction des clés internes du backend en libellés et tonalités
- * d'affichage. Les clés restent la seule vérité ; ici on ne fait que
- * les présenter. Tonalités : ok | err | warn | info | muted | edit. */
+/* Internal keys of the backend -> labels and tones on screen. Tones: ok | err | warn | info | muted | edit. */
 
-export const DOC_TYPES = ['BC', 'BL', 'Facture'];
-export const TARGET_TYPES = ['BL', 'Facture'];
+import { plural } from './format.js';
+
+export const DOC_TYPES = ['PO', 'DN', 'Invoice'];
+export const TARGET_TYPES = ['DN', 'Invoice'];
 
 export const DOC = {
-  BC: { tag: 'BC', label: 'Bon de commande', short: 'Commande' },
-  BL: { tag: 'BL', label: 'Bon de livraison', short: 'Livraison' },
-  Facture: { tag: 'FA', label: 'Facture', short: 'Facture' },
+  PO: { tag: 'PO', label: 'Purchase order', short: 'Order' },
+  DN: { tag: 'DN', label: 'Delivery note', short: 'Delivery' },
+  Invoice: { tag: 'INV', label: 'Invoice', short: 'Invoice' },
 };
 
-export const PAIR_OF = { BL: 'BC↔BL', Facture: 'BC↔Facture' };
+export const PAIR_OF = { DN: 'PO↔DN', Invoice: 'PO↔Invoice' };
 
-/* Statut global d'une analyse (ligne d'historique ou détail). */
+/* Overall status of an analysis (row of the history, or detail). */
 export function analysisStatus(a) {
-  const ecarts = a?.totaux?.ecarts || 0;
-  switch (a?.statut) {
-    case 'en attente de révision':
-      return { key: 'review', label: 'À réviser', tone: 'warn' };
-    case 'hors périmètre':
-      return { key: 'scope', label: 'Hors périmètre', tone: 'muted' };
-    case 'erreur':
-      return { key: 'error', label: 'Erreur', tone: 'err' };
-    case 'en cours':
-      return { key: 'running', label: 'En cours', tone: 'info' };
+  const mismatches = a?.totals?.mismatches || 0;
+  switch (a?.status) {
+    case 'needs_review':
+      return { key: 'review', label: 'To review', tone: 'warn' };
+    case 'out_of_scope':
+      return { key: 'scope', label: 'Out of scope', tone: 'muted' };
+    case 'failed':
+      return { key: 'error', label: 'Failed', tone: 'err' };
+    case 'running':
+      return { key: 'running', label: 'Running', tone: 'info' };
     default:
-      if (ecarts > 0) {
-        return { key: 'gaps', label: `${ecarts} écart${ecarts > 1 ? 's' : ''}`, tone: 'err' };
+      if (mismatches > 0) {
+        return { key: 'gaps', label: plural(mismatches, 'mismatch', 'mismatches'), tone: 'err' };
       }
-      return { key: 'ok', label: 'Conforme', tone: 'ok' };
+      return { key: 'ok', label: 'Match', tone: 'ok' };
   }
 }
 
-/* Statut d'un produit ou d'une paire (L8). */
+/* Status of a product or of a pair (L8). */
 export const PRODUCT_STATUS = {
-  conforme: { label: 'Conforme', tone: 'ok' },
-  écart: { label: 'Écart', tone: 'err' },
-  manquant: { label: 'Manquant', tone: 'err' },
-  en_trop: { label: 'En trop', tone: 'err' },
-  ambigu: { label: 'À trancher', tone: 'warn' },
-  non_comparable: { label: 'Non comparable', tone: 'muted' },
+  match: { label: 'Match', tone: 'ok' },
+  mismatch: { label: 'Mismatch', tone: 'err' },
+  missing: { label: 'Missing', tone: 'err' },
+  extra: { label: 'Extra', tone: 'err' },
+  ambiguous: { label: 'To settle', tone: 'warn' },
+  not_comparable: { label: 'Not comparable', tone: 'muted' },
 };
 
 export function productStatus(key) {
   return PRODUCT_STATUS[key] || { label: key || '—', tone: 'muted' };
 }
 
-/* Verdict de validation arithmétique d'un document (L7). */
+/* Verdict of the arithmetic validation of a document (L7). */
 export const L7_VERDICT = {
-  ok: { label: 'Validé', tone: 'ok', hint: 'Chaîne arithmétique vérifiée' },
-  corrected: { label: 'Corrigé', tone: 'info', hint: 'Valeurs reconstruites par le solveur' },
-  review: { label: 'À vérifier', tone: 'warn', hint: 'Incohérences arithmétiques à contrôler' },
+  ok: { label: 'Valid', tone: 'ok', hint: 'The whole arithmetic chain is checked' },
+  corrected: { label: 'Corrected', tone: 'info', hint: 'Values rebuilt by the solver' },
+  review: { label: 'To check', tone: 'warn', hint: 'The amounts do not add up' },
 };
 
 export function l7Verdict(key) {
   return L7_VERDICT[key] || { label: key || '—', tone: 'muted', hint: '' };
 }
 
-/* Contrôles d'en-tête (identité des parties, références croisées, dates). */
+/* Header checks (parties, cross-references, dates). */
 export const CHECK_STATUS = {
-  ok: { label: 'Conforme', tone: 'ok' },
-  warning: { label: 'À vérifier', tone: 'warn' },
-  'ignoré': { label: 'Non contrôlé', tone: 'muted' },
+  ok: { label: 'Match', tone: 'ok' },
+  warning: { label: 'To check', tone: 'warn' },
+  skipped: { label: 'Not checked', tone: 'muted' },
 };
 
 export const FIELD_LABEL = {
-  reference: 'Référence',
-  designation: 'Désignation',
-  unite: 'Unité',
-  quantite: 'Quantité',
-  prixUnitaireHT: 'Prix unitaire HT',
-  tauxRemise: 'Remise (%)',
-  montantHT: 'Montant HT',
+  reference: 'Reference',
+  description: 'Description',
+  unit: 'Unit',
+  quantity: 'Quantity',
+  unitPrice: 'Unit price',
+  discountRate: 'Discount (%)',
+  amount: 'Amount',
 };
 
 export const NATURE_LABEL = {
-  SOUS_LIVRAISON: 'Sous-livraison',
-  SUR_LIVRAISON: 'Sur-livraison',
+  UNDER_DELIVERY: 'Under-delivery',
+  OVER_DELIVERY: 'Over-delivery',
 };

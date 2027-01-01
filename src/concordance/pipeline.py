@@ -1,10 +1,10 @@
-"""Orchestration du pipeline L0 -> L9 sur un PDF composite.
+"""Pipeline L0 -> L9 on one PDF that holds several documents.
 
-`process_pdf` enchaîne les étages (voir `concordance.stages`, puis
-`validation`, `comparison`, `reporting`, `db`) et conserve chaque résultat
-intermédiaire dans `data/outputs/<nom du pdf>/` : l'extraction par le modèle est
-la seule étape coûteuse et non déterministe, tout le reste se rejoue
-gratuitement à partir de ces artefacts (voir `concordance.replay`).
+`process_pdf` runs the stages (see `concordance.stages`, then `validation`,
+`comparison`, `reporting`, `db`) and keeps every intermediate result in
+`data/outputs/<pdf name>/`. The extraction by the model is the only step that
+costs money and can vary; everything after it can be replayed for free from
+these files (see `concordance.replay`).
 """
 
 import json
@@ -26,18 +26,18 @@ from concordance.validation import report_to_dict, validate_document
 
 
 def make_client():
-    """Client Gemini, construit à partir de GEMINI_API_KEY."""
+    """Gemini client, built from GEMINI_API_KEY."""
     from google import genai
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise config.MissingConfigError(
-            "Définir GEMINI_API_KEY dans .env ou dans l'environnement "
-            "(clé : https://aistudio.google.com/apikey)")
+            "Set GEMINI_API_KEY in .env or in the environment "
+            "(key: https://aistudio.google.com/apikey)")
     return genai.Client(api_key=api_key)
 
 
 def load_schemas() -> dict[str, dict]:
-    """Schémas JSON d'extraction par type de document, prêts pour L5."""
+    """JSON extraction schema of each document type, ready for L5."""
     schemas = {}
     for doc_type, path in config.SCHEMAS.items():
         schema = json.loads(path.read_text(encoding="utf-8"))
@@ -53,24 +53,25 @@ def _save(path: Path, data) -> None:
 
 
 def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
-                progress=None, id_utilisateur: int | None = None,
+                progress=None, user_id: int | None = None,
                 persist: bool = True) -> dict:
-    """`progress` : callable(étape:int 1..5, détail:str) — sans effet si None.
-    Étapes : 1 lecture, 2 identification, 3 extraction, 4 validation,
-    5 comparaison. L'interface web s'en sert ; la ligne de commande l'ignore.
+    """Process one PDF and return its summary.
 
-    `persist` : enregistre l'analyse en base (L9). Désactivé, le pipeline ne
-    nécessite aucune base de données et ne produit que les artefacts de
-    data/outputs/."""
+    `progress`: callable(step: int 1..5, detail: str), optional. Steps: 1 reading,
+    2 identification, 3 extraction, 4 validation, 5 comparison. The web
+    application uses it, the command line does not.
+
+    `persist`: save the analysis in the database (L9). Without it the pipeline
+    needs no database and only writes the files of data/outputs/."""
     notify = progress or (lambda n, d: None)
     out = config.OUTPUTS_DIR / pdf_path.stem
-    notify(1, "Découpage et rendu des pages…")
+    notify(1, "Splitting and rendering the pages…")
     pages = ingest(pdf_path, out / "pages", config.RENDER_DPI)
 
     detection = []
     for p in pages:
         native = is_native(p["chars"], config.TEXT_THRESHOLD)
-        image = Path(p["image"])   # absolu à ce stade ; seul le JSON écrit est relatif
+        image = Path(p["image"])   # absolute here; only the JSON file is relative
         if not native:
             processed = image.with_name(image.stem + "_proc.png")
             preprocess(image, processed)
@@ -79,16 +80,16 @@ def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
                           "chars": p["chars"],
                           "image": config.portable(image)})
     _save(out / "detection.json", detection)
-    nb_scan = sum(1 for d in detection if d["scanned"])
-    notify(2, f"{len(pages)} page(s) rendue(s)"
-              + (f" · {nb_scan} scannée(s) prétraitée(s)" if nb_scan else ""))
+    scan_count = sum(1 for d in detection if d["scanned"])
+    notify(2, f"{len(pages)} page(s) rendered"
+              + (f" · {scan_count} scan(s) cleaned" if scan_count else ""))
 
     classification = []
     for d in detection:
-        notify(2, f"Identification de la page {d['page']}…")
+        notify(2, f"Identifying page {d['page']}…")
         result = classify_page(client, config.MODEL, config.ROOT / d["image"])
         classification.append({"page": d["page"], "type": result.get("type"),
-                               "confiance": result.get("confiance")})
+                               "confidence": result.get("confidence")})
     _save(out / "classification.json", classification)
 
     groups = group_pages([c["type"] for c in classification])
@@ -100,18 +101,18 @@ def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
     validated = {}
     scanned_by_page = {d["page"]: d["scanned"] for d in detection}
     if errors:
-        status = "hors périmètre"
+        status = "out_of_scope"
     else:
         status = "ok"
         image_by_page = {d["page"]: d["image"] for d in detection}
         for i, g in enumerate(groups):
             imgs = [config.ROOT / image_by_page[pg] for pg in g["pages"]]
-            notify(3, f"Lecture du {g['type']} ({len(imgs)} page(s))…")
+            notify(3, f"Reading the {g['type']} ({len(imgs)} page(s))…")
             data = extract_document(client, config.MODEL, imgs, schemas[g["type"]])
             base = out / "documents" / f"doc_{i + 1:02d}_{g['type']}"
             _save(base.with_suffix(".json"), data)
 
-            notify(4, f"Contrôle arithmétique du {g['type']}…")
+            notify(4, f"Checking the arithmetic of the {g['type']}…")
             report = validate_document(normalize_document(data), g["type"])
             report_dict = report_to_dict(report)
             _save(Path(str(base) + "_validation.json"), report_dict)
@@ -119,10 +120,9 @@ def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
             validated[g["type"]] = report.corrected_document
             doc_details.append({
                 "type": g["type"],
-                "est_scanne": any(scanned_by_page[pg] for pg in g["pages"]),
-                "extraction_brute": data,
+                "is_scanned": any(scanned_by_page[pg] for pg in g["pages"]),
+                "raw_extraction": data,
                 "validation": report_dict,
-                "document": report_dict["corrected_document"],
             })
             corrected = report_dict["corrected_document"] or {}
             documents.append({
@@ -131,46 +131,45 @@ def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
                 "verdict": report.verdict,
                 "confidence": report.confidence,
                 "components": report.components,
-                # Projections nécessaires au rapport (synthèse des montants) :
-                # le rapport ne lit que summary + comparison, jamais la base.
-                "devise": corrected.get("devise"),
-                "totaux": corrected.get("totaux"),
+                # Needed by the amounts table of the report, which reads only the
+                # summary and the comparison, never the database.
+                "currency": corrected.get("currency"),
+                "totals": corrected.get("totals"),
             })
 
     comparison = None
     if len(validated) >= 2:
-        notify(5, "Rapprochement ligne à ligne…")
+        notify(5, "Matching the lines…")
         gate = SemanticGate.load() if config.SEMANTIC_VETO else None
         comparison = comparison_to_dict(compare_analysis(validated, gate))
         _save(out / "comparison.json", comparison)
 
     summary = {"pdf": config.portable(pdf_path), "pages": len(pages), "status": status,
                "groups": groups, "errors": errors, "documents": documents,
-               "comparaison": None if comparison is None else comparison["totaux"]}
+               "comparison": None if comparison is None else comparison["totals"]}
 
-    # Le résumé est enregistré avant le rendu : à ce point, tout ce qui a
-    # coûté un appel de modèle est acquis. Le rapport n'est qu'une projection,
-    # rejouable à volonté par report.py — son échec ne doit rien détruire.
+    # The summary is saved before the report: at this point everything that cost a
+    # model call is on disk. The report can be generated again with
+    # `concordance report`, so its failure must not lose anything.
     _save(out / "summary.json", summary)
 
     if comparison is not None:
         try:
-            rapport = generate_report(summary, comparison, out / "rapport.pdf")
-            summary["rapport"] = config.portable(rapport)
+            report_path = generate_report(summary, comparison, out / "report.pdf")
+            summary["report"] = config.portable(report_path)
         except Exception as exc:
-            summary["rapport"] = None
-            summary["rapport_erreur"] = str(exc)
+            summary["report"] = None
+            summary["report_error"] = str(exc)
         _save(out / "summary.json", summary)
 
-    # L9 — persistance : une transaction pour toute l'analyse (BF11).
+    # L9: one transaction for the whole analysis.
     if persist:
-        verdicts = {d["verdict"] for d in documents}
-        if status == "hors périmètre":
-            statut_db = "hors périmètre"
-        elif "review" in verdicts:
-            statut_db = "en attente de révision"
+        if status == "out_of_scope":
+            db_status = "out_of_scope"
+        elif any(d["verdict"] == "review" for d in documents):
+            db_status = "needs_review"
         else:
-            statut_db = "terminé"
-        summary["id_analyse"] = save_analysis(summary, doc_details, comparison,
-                                              statut_db, id_utilisateur)
+            db_status = "completed"
+        summary["analysis_id"] = save_analysis(summary, doc_details, comparison,
+                                               db_status, user_id)
     return summary

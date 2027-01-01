@@ -34,7 +34,7 @@ export function ToastProvider({ children }) {
           <div key={t.id} className={`toast toast-${t.tone}`}>
             {t.tone === 'error' ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
             <span>{t.message}</span>
-            <button className="toast-close" onClick={() => dismiss(t.id)} aria-label="Fermer">
+            <button className="toast-close" onClick={() => dismiss(t.id)} aria-label="Close">
               <X size={15} />
             </button>
           </div>

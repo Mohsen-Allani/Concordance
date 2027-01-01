@@ -1,13 +1,8 @@
-"""Authentification (BF1, BNF6) : OAuth2 password flow + JWT.
+"""Authentication: OAuth2 password flow and JWT.
 
-Conforme au document de conception : jetons JWT signés (secret dans
-l'environnement, jamais codé en dur), mots de passe hachés avec bcrypt, jamais
-stockés en clair. Toutes les routes /api (hors connexion et santé) sont
-protégées par `current_user`.
-
-bcrypt est utilisé directement. passlib, qui servait d'intermédiaire, n'est
-plus maintenu et se casse avec bcrypt >= 4.1 ; les hachages `$2b$` qu'il avait
-produits restent valides.
+Session tokens are signed with SECRET_KEY, read from the environment. Passwords are
+hashed with bcrypt, never stored in clear. Every /api route is protected by
+`current_user`, except the login, the registration and the health check.
 """
 
 import os
@@ -22,12 +17,11 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from concordance import config
-from concordance.db import new_session
-from concordance.db.models import Utilisateur
+from concordance.db import User, new_session
 
 ALGORITHM = "HS256"
 MIN_SECRET_LENGTH = 16
-BCRYPT_MAX_BYTES = 72       # limite de l'algorithme : au-delà, le mot de passe est tronqué
+BCRYPT_MAX_BYTES = 72       # limit of the algorithm: a longer password is cut
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
@@ -40,10 +34,10 @@ def token_minutes() -> int:
 
 
 def _secret() -> str:
-    secret = config.require_env("SECRET_KEY", "par exemple : openssl rand -hex 32")
+    secret = config.require_env("SECRET_KEY", "for example: openssl rand -hex 32")
     if len(secret) < MIN_SECRET_LENGTH:
         raise config.MissingConfigError(
-            f"SECRET_KEY trop courte (minimum {MIN_SECRET_LENGTH} caractères)")
+            f"SECRET_KEY too short (minimum {MIN_SECRET_LENGTH} characters)")
     return secret
 
 
@@ -58,93 +52,89 @@ def hash_password(plain: str) -> str:
 def verify_password(plain: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(_prepare(plain), hashed.encode("ascii"))
-    except ValueError:      # hachage mal formé en base
+    except ValueError:      # malformed hash in the database
         return False
 
 
-# Haché factice : vérifié quand l'e-mail est inconnu, pour que le temps de
-# réponse ne révèle pas quels comptes existent.
-_DUMMY_HASH = hash_password("mot-de-passe-factice")
+# Checked when the e-mail is unknown, so that the response time does not reveal which
+# accounts exist.
+_DUMMY_HASH = hash_password("dummy-password")
 
 
-def create_token(user: Utilisateur) -> str:
+def create_token(user: User) -> str:
     payload = {
-        "sub": str(user.id_utilisateur),
+        "sub": str(user.user_id),
         "email": user.email,
         "exp": datetime.now(timezone.utc) + timedelta(minutes=token_minutes()),
     }
     return jwt.encode(payload, _secret(), algorithm=ALGORITHM)
 
 
-def current_user(token: str = Depends(oauth2_scheme)) -> Utilisateur:
+def current_user(token: str = Depends(oauth2_scheme)) -> User:
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Session invalide ou expirée",
+        detail="Invalid or expired session",
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
         payload = jwt.decode(token, _secret(), algorithms=[ALGORITHM])
-        uid = int(payload["sub"])
+        user_id = int(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         raise unauthorized from None
     with new_session() as session:
-        user = session.get(Utilisateur, uid)
+        user = session.get(User, user_id)
     if user is None:
         raise unauthorized
     return user
 
 
+def _profile(user: User) -> dict:
+    return {"id": user.user_id, "name": user.name,
+            "email": user.email, "role": user.role}
+
+
+def _session(user: User) -> dict:
+    """Response shared by the login and the registration: token and profile."""
+    return {"access_token": create_token(user), "token_type": "bearer",
+            "user": _profile(user)}
+
+
 @router.post("/token")
 def login(form: OAuth2PasswordRequestForm = Depends()):
     with new_session() as session:
-        user = session.scalar(
-            select(Utilisateur).where(Utilisateur.email == form.username))
-    if user is None:
-        verify_password(form.password, _DUMMY_HASH)
-        ok = False
-    else:
-        ok = verify_password(form.password, user.mot_de_passe)
-    if not ok:
-        raise HTTPException(status_code=401,
-                            detail="Adresse e-mail ou mot de passe incorrect")
+        user = session.scalar(select(User).where(User.email == form.username))
+    valid = verify_password(form.password, user.password_hash if user else _DUMMY_HASH)
+    if user is None or not valid:
+        raise HTTPException(401, "Wrong e-mail address or password")
     return _session(user)
 
 
-def _session(user: Utilisateur) -> dict:
-    """Réponse commune à la connexion et à l'inscription : jeton + profil."""
-    return {"access_token": create_token(user), "token_type": "bearer",
-            "utilisateur": {"id": user.id_utilisateur, "nom": user.nom,
-                            "email": user.email, "role": user.role}}
-
-
-class Inscription(BaseModel):
-    nom: str
+class Registration(BaseModel):
+    name: str
     email: str
-    mot_de_passe: str
+    password: str
 
 
-@router.post("/inscription", status_code=201)
-def inscription(data: Inscription):
-    """Création de compte depuis l'interface. Le rôle est toujours
-    « utilisateur » : on ne peut pas s'attribuer un rôle depuis le web.
-    Renvoie directement une session ouverte, comme /token."""
-    # Import local : accounts importe ce module (import circulaire sinon).
+@router.post("/register", status_code=201)
+def register(data: Registration):
+    """Create an account from the web application. The role is always "user": nobody
+    can choose a role from the web. Returns an open session, like /token."""
+    # Local import: accounts imports this module.
     from concordance import accounts
 
-    nom, email = data.nom.strip(), data.email.strip()
-    if not nom:
-        raise HTTPException(422, "Le nom est obligatoire")
+    name, email = data.name.strip(), data.email.strip()
+    if not name:
+        raise HTTPException(422, "The name is required")
     if not EMAIL_RE.fullmatch(email):
-        raise HTTPException(422, "Adresse e-mail invalide")
+        raise HTTPException(422, "Invalid e-mail address")
     try:
-        uid = accounts.create_user(nom, email, data.mot_de_passe)
+        user_id = accounts.create_user(name, email, data.password)
     except accounts.AccountError as exc:
         raise HTTPException(422, str(exc)) from None
     with new_session() as session:
-        return _session(session.get(Utilisateur, uid))
+        return _session(session.get(User, user_id))
 
 
 @router.get("/me")
-def me(user: Utilisateur = Depends(current_user)):
-    return {"id": user.id_utilisateur, "nom": user.nom,
-            "email": user.email, "role": user.role}
+def me(user: User = Depends(current_user)):
+    return _profile(user)

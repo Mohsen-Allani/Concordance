@@ -6,7 +6,7 @@ import { DOC, DOC_TYPES, PAIR_OF, productStatus } from '../../lib/status.js';
 import { fmtMoney, fmtQty } from '../../lib/format.js';
 import {
   gapFields,
-  isBcProduct,
+  isPoProduct,
   lineKey,
   lineNo,
   originsOf,
@@ -24,29 +24,29 @@ import { AxesTable, LineActions, LineTable } from './shared.jsx';
 
 const FILTERS = {
   all: () => true,
-  ecarts: (p) => ['écart', 'manquant', 'en_trop'].includes(p.statut),
-  ambigu: (p) => p.statut === 'ambigu',
-  conforme: (p) => p.statut === 'conforme',
-  non_comparable: (p) => p.statut === 'non_comparable',
+  mismatches: (p) => ['mismatch', 'missing', 'extra'].includes(p.status),
+  ambiguous: (p) => p.status === 'ambiguous',
+  match: (p) => p.status === 'match',
+  not_comparable: (p) => p.status === 'not_comparable',
 };
 
-/* Candidats d'une ambiguïté BC↔cible, avec bouton « Choisir ». */
-export function CandidateList({ candidates, type, bcOrigin, ctx }) {
+/* Candidates of an ambiguity, each with a "Choose" button. */
+export function CandidateList({ candidates, type, poOrigin, ctx }) {
   const chosen = (cand) =>
     ctx.ops.some(
-      (op) => op.kind === 'assign' && op.doc === type && op.bc === bcOrigin &&
+      (op) => op.kind === 'assign' && op.doc === type && op.po === poOrigin &&
         op.srcs.join(',') === originsOf(cand).join(','),
     );
   return (
     <table className="table table-compact">
       <thead>
         <tr>
-          <th className="col-no">L.</th>
-          <th>Référence</th>
-          <th>Désignation</th>
-          <th className="text-right">Qté</th>
-          <th className="text-right">PU HT</th>
-          <th className="text-right">Montant HT</th>
+          <th className="col-no">Line</th>
+          <th>Reference</th>
+          <th>Description</th>
+          <th className="text-right">Qty</th>
+          <th className="text-right">Unit price</th>
+          <th className="text-right">Amount</th>
           <th />
         </tr>
       </thead>
@@ -55,22 +55,21 @@ export function CandidateList({ candidates, type, bcOrigin, ctx }) {
           <tr key={originsOf(cand).join(',')}>
             <td className="mono text-muted">{originsOf(cand).map(lineNo).join('+')}</td>
             <td className="mono">{cand.reference || '—'}</td>
-            <td>{cand.designation || '—'}</td>
-            <td className="text-right mono">{fmtQty(cand.quantite)}</td>
-            <td className="text-right mono">{fmtMoney(cand.prixUnitaireHT)}</td>
-            <td className="text-right mono">{fmtMoney(cand.montantHT)}</td>
+            <td>{cand.description || '—'}</td>
+            <td className="text-right mono">{fmtQty(cand.quantity)}</td>
+            <td className="text-right mono">{fmtMoney(cand.unitPrice)}</td>
+            <td className="text-right mono">{fmtMoney(cand.amount)}</td>
             <td className="text-right">
               {chosen(cand) ? (
                 <Badge tone="edit" dot={false}>
-                  <Check size={12} /> Choisi
-                </Badge>
+                  <Check size={12} /> Chosen </Badge>
               ) : (
                 <Button
                   size="xs"
                   variant="primary"
-                  onClick={() => ctx.addOp({ kind: 'assign', doc: type, srcs: originsOf(cand), bc: bcOrigin })}
+                  onClick={() => ctx.addOp({ kind: 'assign', doc: type, srcs: originsOf(cand), po: poOrigin })}
                 >
-                  Choisir
+                  Choose
                 </Button>
               )}
             </td>
@@ -83,14 +82,14 @@ export function CandidateList({ candidates, type, bcOrigin, ctx }) {
 
 export function ProductDetail({ p, ctx }) {
   const bad = gapFields(p);
-  const bcOrigin = originsOf(p.lignes.BC)[0];
+  const poOrigin = originsOf(p.lines.PO)[0];
   const rows = [];
 
   for (const t of DOC_TYPES) {
-    const l = p.lignes?.[t];
+    const l = p.lines?.[t];
     if (l) {
       const origins = originsOf(l);
-      const pair = p.paires?.[PAIR_OF[t]];
+      const pair = p.pairs?.[PAIR_OF[t]];
       rows.push({
         key: lineKey(t, origins),
         type: t,
@@ -103,38 +102,38 @@ export function ProductDetail({ p, ctx }) {
             origins={origins}
             line={l}
             ctx={ctx}
-            canDetach={t !== 'BC' && !(pair?.message || '').includes('détachée')}
-            currentBc={isBcProduct(p) && t !== 'BC' ? bcOrigin : undefined}
+            canDetach={t !== 'PO' && !pair?.detached}
+            currentPo={isPoProduct(p) && t !== 'PO' ? poOrigin : undefined}
           />
         ),
       });
       continue;
     }
-    if (t === 'BC') continue;
-    const pair = p.paires?.[PAIR_OF[t]];
-    if (pair?.statut === 'manquant') {
+    if (t === 'PO') continue;
+    const pair = p.pairs?.[PAIR_OF[t]];
+    if (pair?.status === 'missing') {
       rows.push({
         key: `${t}-ghost`,
         type: t,
-        ghost: { tone: 'err', title: t === 'BL' ? 'Non livré' : 'Non facturé', text: '— aucune ligne rapprochée' },
+        ghost: { tone: 'err', title: t === 'DN' ? 'Not delivered' : 'Not invoiced', text: 'no matching line' },
       });
-    } else if (pair?.statut === 'ambigu') {
+    } else if (pair?.status === 'ambiguous') {
       rows.push({
         key: `${t}-ghost`,
         type: t,
-        ghost: { tone: 'warn', title: 'Ambigu', text: `— ${(pair.candidats || []).length} candidats, voir ci-dessous` },
+        ghost: { tone: 'warn', title: 'Ambiguous', text: `${(pair.candidates || []).length} candidates, see below` },
       });
     }
   }
 
-  const pairs = Object.entries(p.paires || {});
+  const pairs = Object.entries(p.pairs || {});
   return (
     <div className="product-detail">
       <LineTable rows={rows} ctx={ctx} />
       <div className="pair-grid">
         {pairs.map(([key, pair]) => {
           const [left, right] = key.split('↔');
-          const s = productStatus(pair.statut);
+          const s = productStatus(pair.status);
           return (
             <div key={key} className="pair-card">
               <div className="pair-card-head">
@@ -144,24 +143,24 @@ export function ProductDetail({ p, ctx }) {
                   <DocTag type={right} size="sm" />
                 </span>
                 <Badge tone={s.tone}>{s.label}</Badge>
-                {pair.score_appariement !== undefined && (
+                {pair.match_score !== undefined && (
                   <span className="text-muted small">
-                    score d'appariement <b className="mono">{pair.score_appariement}</b>
+                    match score <b className="mono">{pair.match_score}</b>
                   </span>
                 )}
               </div>
               {pair.axes && <AxesTable axes={pair.axes} left={DOC[left]?.tag} right={DOC[right]?.tag} />}
               {pair.message && <p className="pair-message">{pair.message}</p>}
-              {pair.deduit && <p className="pair-message">Déduit : {pair.deduit}.</p>}
-              {pair.statut === 'ambigu' && (
+              {pair.inferred && <p className="pair-message">Deduced: {pair.inferred}.</p>}
+              {pair.status === 'ambiguous' && (
                 <>
-                  <p className="pair-message">{pair.motif} — choisissez la bonne ligne :</p>
-                  <CandidateList candidates={pair.candidats || []} type={right} bcOrigin={bcOrigin} ctx={ctx} />
+                  <p className="pair-message">{pair.reason}. Choose the right line:</p>
+                  <CandidateList candidates={pair.candidates || []} type={right} poOrigin={poOrigin} ctx={ctx} />
                 </>
               )}
-              {(pair.preuves || []).length > 0 && (
+              {(pair.evidence || []).length > 0 && (
                 <ul className="proofs">
-                  {pair.preuves.map((pr) => (
+                  {pair.evidence.map((pr) => (
                     <li key={pr}>{pr}</li>
                   ))}
                 </ul>
@@ -177,28 +176,28 @@ export function ProductDetail({ p, ctx }) {
 export default function MatchingTab({ ctx }) {
   const c = ctx.comparison;
   const [params, setParams] = useSearchParams();
-  const filter = params.get('filtre') || 'all';
+  const filter = params.get('filter') || 'all';
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(() => new Set());
   const targets = presentTargets(c);
 
-  const counts = statusCounts(c.produits);
+  const counts = statusCounts(c.products);
   const options = [
-    { key: 'all', label: 'Tous', count: c.produits.length },
-    { key: 'ecarts', label: 'Écarts', tone: 'err', count: counts['écart'] + counts.manquant + counts.en_trop },
-    { key: 'ambigu', label: 'À trancher', tone: 'warn', count: counts.ambigu },
-    { key: 'conforme', label: 'Conformes', tone: 'ok', count: counts.conforme },
-    { key: 'non_comparable', label: 'Non comparables', count: counts.non_comparable },
+    { key: 'all', label: 'All', count: c.products.length },
+    { key: 'mismatches', label: 'Mismatches', tone: 'err', count: counts['mismatch'] + counts.missing + counts.extra },
+    { key: 'ambiguous', label: 'To settle', tone: 'warn', count: counts.ambiguous },
+    { key: 'match', label: 'Match', tone: 'ok', count: counts.match },
+    { key: 'not_comparable', label: 'Not comparable', count: counts.not_comparable },
   ];
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return c.produits.filter((p) => {
+    return c.products.filter((p) => {
       if (!(FILTERS[filter] || FILTERS.all)(p)) return false;
       if (!q) return true;
-      return `${p.reference || ''} ${p.designation || ''}`.toLowerCase().includes(q);
+      return `${p.reference || ''} ${p.description || ''}`.toLowerCase().includes(q);
     });
-  }, [c.produits, filter, query]);
+  }, [c.products, filter, query]);
 
   const toggle = (key) =>
     setOpen((s) => {
@@ -208,67 +207,67 @@ export default function MatchingTab({ ctx }) {
       return n;
     });
 
-  const qty = (p, t) => (p.lignes?.[t] ? fmtQty(p.lignes[t].quantite) : '·');
-  const bad = (p, t, f) => (p.paires?.[PAIR_OF[t]]?.axes || []).some((ax) => ax.champ === f && ax.statut === 'écart');
+  const qty = (p, t) => (p.lines?.[t] ? fmtQty(p.lines[t].quantity) : '·');
+  const bad = (p, t, f) => (p.pairs?.[PAIR_OF[t]]?.axes || []).some((ax) => ax.field === f && ax.status === 'mismatch');
 
   return (
     <Card padded={false}>
       <div className="toolbar">
         <FilterChips
           value={filter}
-          onChange={(k) => setParams(k === 'all' ? { onglet: 'rapprochement' } : { onglet: 'rapprochement', filtre: k }, { replace: true })}
+          onChange={(k) => setParams(k === 'all' ? { tab: 'matching' } : { tab: 'matching', filter: k }, { replace: true })}
           options={options}
         />
         <div className="toolbar-right">
           <button
             className="link small"
-            onClick={() => setOpen(open.size ? new Set() : new Set(rows.map((p) => p.cle)))}
+            onClick={() => setOpen(open.size ? new Set() : new Set(rows.map((p) => p.key)))}
           >
-            {open.size ? 'Tout replier' : 'Tout déplier'}
+            {open.size ? 'Close all' : 'Open all'}
           </button>
-          <SearchInput value={query} onChange={setQuery} placeholder="Référence ou désignation" />
+          <SearchInput value={query} onChange={setQuery} placeholder="Reference or description" />
         </div>
       </div>
 
       {!rows.length ? (
-        <EmptyState title="Aucun produit" text="Aucun produit ne correspond à ce filtre." />
+        <EmptyState title="No product" text="No product matches this filter." />
       ) : (
         <div className="table-scroll">
           <table className="table table-products">
             <thead>
               <tr>
                 <th className="col-toggle" />
-                <th>Statut</th>
-                <th>Référence</th>
-                <th>Désignation</th>
-                <th className="text-right">Qté BC</th>
+                <th>Status</th>
+                <th>Reference</th>
+                <th>Description</th>
+                <th className="text-right">PO qty</th>
                 {targets.map((t) => (
-                  <th key={t} className="text-right">Qté {DOC[t].tag}</th>
+                  <th key={t} className="text-right">{DOC[t].tag} qty</th>
                 ))}
-                <th className="text-right">PU BC</th>
-                {targets.includes('Facture') && <th className="text-right">PU FA</th>}
-                <th>Constat</th>
+                <th className="text-right">PO price</th>
+                {targets.includes('Invoice') && <th className="text-right">INV price</th>}
+                <th>Finding</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((p) => {
-                const isOpen = open.has(p.cle);
+                const isOpen = open.has(p.key);
                 const sum = productSummary(p);
                 return (
-                  <Fragment key={p.cle}>
-                    <tr className={`row-product ${isOpen ? 'row-open' : ''} row-tone-${productStatus(p.statut).tone}`} onClick={() => toggle(p.cle)}>
+                  <Fragment key={p.key}>
+                    <tr className={`row-product ${isOpen ? 'row-open' : ''} row-tone-${productStatus(p.status).tone}`} onClick={() => toggle(p.key)}>
                       <td>{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</td>
-                      <td><ProductStatusBadge statut={p.statut} /></td>
+                      <td><ProductStatusBadge status={p.status} /></td>
                       <td className="mono">{p.reference || '—'}</td>
-                      <td className="cell-designation">{p.designation || '—'}</td>
-                      <td className="text-right mono">{qty(p, 'BC')}</td>
+                      <td className="cell-description">{p.description || '—'}</td>
+                      <td className="text-right mono">{qty(p, 'PO')}</td>
                       {targets.map((t) => (
-                        <td key={t} className={`text-right mono ${bad(p, t, 'quantite') ? 'cell-bad' : ''}`}>{qty(p, t)}</td>
+                        <td key={t} className={`text-right mono ${bad(p, t, 'quantity') ? 'cell-bad' : ''}`}>{qty(p, t)}</td>
                       ))}
-                      <td className="text-right mono">{p.lignes?.BC ? fmtMoney(p.lignes.BC.prixUnitaireHT) : '·'}</td>
-                      {targets.includes('Facture') && (
-                        <td className={`text-right mono ${bad(p, 'Facture', 'prixUnitaireHT') ? 'cell-bad' : ''}`}>
-                          {p.lignes?.Facture ? fmtMoney(p.lignes.Facture.prixUnitaireHT) : '·'}
+                      <td className="text-right mono">{p.lines?.PO ? fmtMoney(p.lines.PO.unitPrice) : '·'}</td>
+                      {targets.includes('Invoice') && (
+                        <td className={`text-right mono ${bad(p, 'Invoice', 'unitPrice') ? 'cell-bad' : ''}`}>
+                          {p.lines?.Invoice ? fmtMoney(p.lines.Invoice.unitPrice) : '·'}
                         </td>
                       )}
                       <td className="cell-summary">
@@ -278,7 +277,7 @@ export default function MatchingTab({ ctx }) {
                     </tr>
                     {isOpen && (
                       <tr className="row-detail">
-                        <td colSpan={7 + targets.length + (targets.includes('Facture') ? 1 : 0)}>
+                        <td colSpan={7 + targets.length + (targets.includes('Invoice') ? 1 : 0)}>
                           <ProductDetail p={p} ctx={ctx} />
                         </td>
                       </tr>

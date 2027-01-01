@@ -1,14 +1,14 @@
-"""Ligne de commande unique du projet.
+"""Command line of the project.
 
-    concordance run [pdf ...]            pipeline L0 -> L9 (appelle le modèle)
-    concordance compare [dossier ...]    rejoue L6 -> L8, sans modèle
-    concordance report [dossier ...]     rejoue L9 (rapport PDF), sans modèle
-    concordance revise dossier [json]    rejoue L8 sous révisions (BF9)
-    concordance history [id]             historique des analyses (BF11)
-    concordance create-user NOM EMAIL    crée un compte utilisateur (BF1)
-    concordance serve                    lance l'application web
+    concordance run [pdf ...]            full pipeline L0 -> L9 (calls the model)
+    concordance compare [folder ...]     replay L6 -> L8, without the model
+    concordance report [folder ...]      replay L9 (PDF report), without the model
+    concordance revise folder [json]     replay L8 with the operator's revisions
+    concordance history [id]             saved analyses
+    concordance create-user NAME EMAIL   create a user account
+    concordance serve                    start the web application
 
-Équivalent : `python -m concordance <commande>`.
+Same as `python -m concordance <command>`.
 """
 
 import argparse
@@ -23,17 +23,17 @@ from concordance import __version__, config
 def _print_summary(summary: dict) -> None:
     print(f"  {summary['status']}  ({summary['pages']} pages)")
     for d in summary["documents"]:
-        print(f"    {d['type']}: {d['verdict']} (conf {d['confidence']})")
-    c = summary.get("comparaison")
+        print(f"    {d['type']}: {d['verdict']} (confidence {d['confidence']})")
+    c = summary.get("comparison")
     if c:
-        print(f"    comparaison: {c['conformes']}/{c['produits']} conformes, "
-              f"{c['ecarts']} écart(s), {c['ambigus']} ambigu(s)")
-    if summary.get("rapport"):
-        print(f"    rapport: {summary['rapport']}")
-    elif summary.get("rapport_erreur"):
-        print(f"    ! rapport non généré : {summary['rapport_erreur']}")
-    if summary.get("id_analyse"):
-        print(f"    analyse n°{summary['id_analyse']} enregistrée en base")
+        print(f"    comparison: {c['matches']}/{c['products']} match, "
+              f"{c['mismatches']} mismatch(es), {c['ambiguous']} ambiguous")
+    if summary.get("report"):
+        print(f"    report: {summary['report']}")
+    elif summary.get("report_error"):
+        print(f"    ! report not generated: {summary['report_error']}")
+    if summary.get("analysis_id"):
+        print(f"    saved in the database as analysis {summary['analysis_id']}")
     for e in summary["errors"]:
         print(f"  ! {e}")
 
@@ -43,13 +43,13 @@ def cmd_run(args) -> int:
 
     pdfs = [Path(p) for p in args.pdf] or sorted(config.SAMPLES_DIR.glob("*.pdf"))
     if not pdfs:
-        print(f"Aucun PDF à traiter (dossier {config.SAMPLES_DIR}).", file=sys.stderr)
+        print(f"No PDF to process (folder {config.SAMPLES_DIR}).", file=sys.stderr)
         return 1
 
     persist = not args.no_db
     if persist and not config.database_configured():
-        print("DATABASE_URL absent : analyse non enregistrée en base "
-              "(utiliser --no-db pour masquer ce message).", file=sys.stderr)
+        print("DATABASE_URL not set: the analysis is not saved in the database "
+              "(use --no-db to hide this message).", file=sys.stderr)
         persist = False
 
     client = pipeline.make_client()
@@ -61,7 +61,7 @@ def cmd_run(args) -> int:
             summary = pipeline.process_pdf(client, pdf, schemas, persist=persist)
         except Exception as exc:
             failures += 1
-            print(f"  ÉCHEC : {exc}")
+            print(f"  FAILED: {exc}")
             continue
         _print_summary(summary)
     return 1 if failures else 0
@@ -69,22 +69,22 @@ def cmd_run(args) -> int:
 
 def cmd_compare(args) -> int:
     from concordance import replay
-    replay.compare_all(args.dossier)
+    replay.compare_all(args.folder)
     return 0
 
 
 def cmd_report(args) -> int:
     from concordance import replay
-    replay.report_all(args.dossier)
+    replay.report_all(args.folder)
     return 0
 
 
 def cmd_revise(args) -> int:
     from concordance import replay
 
-    folder = config.OUTPUTS_DIR / args.dossier
+    folder = config.OUTPUTS_DIR / args.folder
     if not folder.is_dir():
-        print(f"dossier introuvable : {folder}", file=sys.stderr)
+        print(f"folder not found: {folder}", file=sys.stderr)
         return 2
     revisions = None
     if args.revisions:
@@ -101,18 +101,18 @@ def cmd_history(args) -> int:
 def cmd_create_user(args) -> int:
     from concordance import accounts
 
-    # Le mot de passe est demandé au clavier (jamais en argument : il resterait
-    # dans l'historique du shell).
-    password = getpass("Mot de passe : ")
-    if password != getpass("Confirmer : "):
-        print("Les deux saisies diffèrent.", file=sys.stderr)
+    # The password is typed, never passed as an argument: it would stay in the
+    # shell history.
+    password = getpass("Password: ")
+    if password != getpass("Confirm: "):
+        print("The two passwords are different.", file=sys.stderr)
         return 1
     try:
-        accounts.create_user(args.nom, args.email, password, args.role)
+        accounts.create_user(args.name, args.email, password, args.role)
     except accounts.AccountError as exc:
         print(exc, file=sys.stderr)
         return 1
-    print(f"Utilisateur créé : {args.nom} <{args.email}> ({args.role})")
+    print(f"User created: {args.name} <{args.email}> ({args.role})")
     return 0
 
 
@@ -126,44 +126,44 @@ def cmd_serve(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="concordance",
-        description="Contrôle automatique de cohérence BC / BL / Facture.")
+        description="Automatic check of purchase orders, delivery notes and invoices.")
     parser.add_argument("--version", action="version", version=f"concordance {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True, metavar="commande")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    p = sub.add_parser("run", help="traite des PDF (pipeline L0 à L9, appelle le modèle)")
-    p.add_argument("pdf", nargs="*", help="PDF à traiter (défaut : samples/*.pdf)")
+    p = sub.add_parser("run", help="process PDFs (pipeline L0 to L9, calls the model)")
+    p.add_argument("pdf", nargs="*", help="PDFs to process (default: samples/*.pdf)")
     p.add_argument("--no-db", action="store_true",
-                   help="n'enregistre pas l'analyse en base de données")
+                   help="do not save the analysis in the database")
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("compare", help="rejoue L6 à L8 sur des extractions existantes")
-    p.add_argument("dossier", nargs="*", help="dossiers de data/outputs/ (défaut : tous)")
+    p = sub.add_parser("compare", help="replay L6 to L8 on existing extractions")
+    p.add_argument("folder", nargs="*", help="folders of data/outputs/ (default: all)")
     p.set_defaults(func=cmd_compare)
 
-    p = sub.add_parser("report", help="régénère les rapports PDF (L9)")
-    p.add_argument("dossier", nargs="*", help="dossiers de data/outputs/ (défaut : tous)")
+    p = sub.add_parser("report", help="generate the PDF reports again (L9)")
+    p.add_argument("folder", nargs="*", help="folders of data/outputs/ (default: all)")
     p.set_defaults(func=cmd_report)
 
-    p = sub.add_parser("revise", help="rejoue la comparaison sous révisions de l'opérateur")
-    p.add_argument("dossier", help="dossier de data/outputs/")
+    p = sub.add_parser("revise", help="replay the comparison with the operator's revisions")
+    p.add_argument("folder", help="folder of data/outputs/")
     p.add_argument("revisions", nargs="?",
-                   help="fichier JSON de révisions (sans fichier : liste les lignes)")
+                   help="JSON file of revisions (without it: list the lines)")
     p.set_defaults(func=cmd_revise)
 
-    p = sub.add_parser("history", help="historique des analyses enregistrées en base")
-    p.add_argument("id", nargs="?", type=int, help="détail de l'analyse n°ID")
+    p = sub.add_parser("history", help="list the analyses saved in the database")
+    p.add_argument("id", nargs="?", type=int, help="show one analysis in detail")
     p.set_defaults(func=cmd_history)
 
-    p = sub.add_parser("create-user", help="crée un compte utilisateur")
-    p.add_argument("nom")
+    p = sub.add_parser("create-user", help="create a user account")
+    p.add_argument("name")
     p.add_argument("email")
-    p.add_argument("--role", default="utilisateur")
+    p.add_argument("--role", default="user")
     p.set_defaults(func=cmd_create_user)
 
-    p = sub.add_parser("serve", help="lance l'application web")
+    p = sub.add_parser("serve", help="start the web application")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
-    p.add_argument("--reload", action="store_true", help="rechargement automatique (dev)")
+    p.add_argument("--reload", action="store_true", help="reload on change (development)")
     p.set_defaults(func=cmd_serve)
     return parser
 
@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except config.MissingConfigError as exc:
-        print(f"Configuration manquante : {exc}", file=sys.stderr)
+        print(f"Missing configuration: {exc}", file=sys.stderr)
         return 2
 
 

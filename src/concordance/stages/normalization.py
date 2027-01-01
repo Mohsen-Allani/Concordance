@@ -1,15 +1,18 @@
+"""L6: printed text -> Decimal and date values."""
+
 import re
 from decimal import Decimal, InvalidOperation
 
 from dateutil import parser as dateparser
 
-_DECIMAL_LINE_FIELDS = ("quantite", "prixUnitaireHT", "tauxRemise", "montantHT", "tauxTVA")
-_DATE_LINE_FIELDS = ("dateLivraison",)
-_DECIMAL_TOTAL_FIELDS = ("totalHT", "remiseTotale", "netHT", "tauxTVA",
-                         "montantTVA", "timbreFiscal", "totalTTC", "netAPayer")
+_DECIMAL_LINE_FIELDS = ("quantity", "unitPrice", "discountRate", "amount", "vatRate")
+_DATE_LINE_FIELDS = ("deliveryDate",)
+_DECIMAL_TOTAL_FIELDS = ("subtotal", "totalDiscount", "netSubtotal", "vatRate",
+                         "vatAmount", "stampDuty", "totalInclTax", "amountDue")
 
 
 def parse_decimal(raw):
+    """Number printed with a decimal comma or a decimal point, or None."""
     if raw is None:
         return None
     s = str(raw).replace("\u00a0", " ").strip()
@@ -33,6 +36,7 @@ def parse_decimal(raw):
 
 
 def parse_date(raw):
+    """Date printed in any usual format, day first, or None."""
     if raw is None:
         return None
     s = str(raw).strip()
@@ -58,14 +62,14 @@ def _normalize_line(line):
 def normalize_document(doc):
     out = dict(doc)
     out["date"] = parse_date(doc.get("date"))
-    out["lignes"] = [_normalize_line(l) for l in (doc.get("lignes") or [])]
-    if isinstance(doc.get("totaux"), dict):
-        out["totaux"] = {k: (parse_decimal(v) if k in _DECIMAL_TOTAL_FIELDS else v)
-                         for k, v in doc["totaux"].items()}
-    if isinstance(doc.get("referencesLiees"), dict):
-        refs = dict(doc["referencesLiees"])
-        for k in ("dateBC", "dateBL"):
+    out["lines"] = [_normalize_line(l) for l in (doc.get("lines") or [])]
+    if isinstance(doc.get("totals"), dict):
+        out["totals"] = {k: (parse_decimal(v) if k in _DECIMAL_TOTAL_FIELDS else v)
+                         for k, v in doc["totals"].items()}
+    if isinstance(doc.get("linkedReferences"), dict):
+        refs = dict(doc["linkedReferences"])
+        for k in ("poDate", "dnDate"):
             if k in refs:
                 refs[k] = parse_date(refs[k])
-        out["referencesLiees"] = refs
+        out["linkedReferences"] = refs
     return out

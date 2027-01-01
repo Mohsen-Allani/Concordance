@@ -7,13 +7,13 @@ import Button from '../components/ui/Button.jsx';
 import Logo from '../components/brand/Logo.jsx';
 import { ReportCard } from './landing/Illustrations.jsx';
 
-const MIN_PASSWORD_LENGTH = 8; // même règle que le backend (accounts.py)
+const MIN_PASSWORD_LENGTH = 8; // same rule as the backend (accounts.py)
 
-/* Création de compte. Réutilise la mise en page et les styles de LoginPage. */
+/* Create an account. Same layout and styles as LoginPage. */
 export default function RegisterPage() {
   const { register, status } = useAuth();
   const navigate = useNavigate();
-  const [nom, setNom] = useState('');
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -26,19 +26,19 @@ export default function RegisterPage() {
     e.preventDefault();
     setError('');
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Mot de passe trop court (${MIN_PASSWORD_LENGTH} caractères minimum).`);
+      setError(`Password too short (${MIN_PASSWORD_LENGTH} characters minimum).`);
       return;
     }
     if (password !== confirm) {
-      setError('Les deux mots de passe ne correspondent pas.');
+      setError('The two passwords are different.');
       return;
     }
     setBusy(true);
     try {
-      await register(nom.trim(), email.trim(), password);
+      await register(name.trim(), email.trim(), password);
       navigate('/app', { replace: true });
     } catch (err) {
-      setError(err.message || 'Création du compte refusée');
+      setError(err.message || 'The account was refused');
     } finally {
       setBusy(false);
     }
@@ -51,11 +51,11 @@ export default function RegisterPage() {
           <Logo light size={36} />
         </Link>
         <div className="login-pitch">
-          <span className="pill pill-dark">Nouveau compte</span>
+          <span className="pill pill-dark">New account</span>
           <h1>
-            Ce qui est commandé, livré et facturé, <em>enfin d'accord.</em>
+            What was ordered, delivered and invoiced, <em>finally in agreement.</em>
           </h1>
-          <p>Créez votre compte pour déposer vos documents et suivre vos contrôles.</p>
+          <p>Create your account to upload your documents and follow your checks.</p>
         </div>
         <div className="login-visual">
           <ReportCard compact />
@@ -63,32 +63,32 @@ export default function RegisterPage() {
       </section>
 
       <section className="login-main">
-        <Link to="/connexion" className="login-back">
-          <ArrowLeft size={15} /> Retour à la connexion
+        <Link to="/login" className="login-back">
+          <ArrowLeft size={15} /> Back to the login page
         </Link>
 
         <form className="login-form" onSubmit={submit}>
           <div className="login-form-head">
-            <h2>Créer un compte</h2>
-            <p>Vos analyses ne seront visibles que par vous.</p>
+            <h2>Create an account</h2>
+            <p>Only you will see your analyses.</p>
           </div>
 
           <label className="field">
-            <span className="field-label">Nom complet</span>
+            <span className="field-label">Full name</span>
             <span className="input-icon">
               <User size={16} />
               <input
                 type="text"
                 autoComplete="name"
                 required
-                value={nom}
-                onChange={(e) => setNom(e.target.value)}
-                placeholder="Prénom Nom"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="First and last name"
               />
             </span>
           </label>
           <label className="field">
-            <span className="field-label">Adresse e-mail</span>
+            <span className="field-label">E-mail address</span>
             <span className="input-icon">
               <Mail size={16} />
               <input
@@ -97,12 +97,12 @@ export default function RegisterPage() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="prenom.nom@entreprise.com"
+                placeholder="name@company.com"
               />
             </span>
           </label>
           <label className="field">
-            <span className="field-label">Mot de passe</span>
+            <span className="field-label">Password</span>
             <span className="input-icon">
               <Lock size={16} />
               <input
@@ -112,12 +112,12 @@ export default function RegisterPage() {
                 minLength={MIN_PASSWORD_LENGTH}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={`${MIN_PASSWORD_LENGTH} caractères minimum`}
+                placeholder={`${MIN_PASSWORD_LENGTH} characters minimum`}
               />
             </span>
           </label>
           <label className="field">
-            <span className="field-label">Confirmer le mot de passe</span>
+            <span className="field-label">Confirm the password</span>
             <span className="input-icon">
               <Lock size={16} />
               <input
@@ -138,10 +138,10 @@ export default function RegisterPage() {
           )}
 
           <Button type="submit" variant="primary" size="lg" loading={busy} className="btn-block">
-            Créer mon compte
+            Create my account
           </Button>
           <p className="login-help">
-            Déjà un compte ? <Link to="/connexion">Se connecter</Link>
+            Already have an account? <Link to="/login">Log in</Link>
           </p>
         </form>
       </section>

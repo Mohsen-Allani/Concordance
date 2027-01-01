@@ -18,44 +18,44 @@ import NotFoundPage from './pages/NotFoundPage.jsx';
 function RequireAuth({ children }) {
   const { status } = useAuth();
   const location = useLocation();
-  if (status === 'loading') return <FullPageLoader label="Ouverture de la session…" />;
+  if (status === 'loading') return <FullPageLoader label="Opening your session…" />;
   if (status !== 'authenticated') {
-    return <Navigate to="/connexion" replace state={{ from: location }} />;
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
   return children;
 }
 
-/* Plan du site :
- *   /            page d'accueil publique (présentation du projet)
- *   /connexion   connexion
- *   /inscription création de compte
- *   /app/...     espace de travail, réservé aux utilisateurs connectés */
+/* Site map:
+ *   /            public home page (what the project does)
+ *   /login       log in
+ *   /register    create an account
+ *   /app/...     workspace, for logged-in users only */
 export default function App() {
   const location = useLocation();
 
   return (
     <ErrorBoundary resetKey={location.pathname}>
-    <Routes>
-      <Route path="/" element={<LandingPage />} />
-      <Route path="/connexion" element={<LoginPage />} />
-      <Route path="/inscription" element={<RegisterPage />} />
-      <Route
-        path="/app"
-        element={
-          <RequireAuth>
-            <AppLayout />
-          </RequireAuth>
-        }
-      >
-        <Route index element={<DashboardPage />} />
-        <Route path="analyses" element={<HistoryPage />} />
-        <Route path="analyses/nouvelle" element={<NewAnalysisPage />} />
-        <Route path="analyses/:id" element={<AnalysisPage />} />
-        <Route path="revisions" element={<ReviewQueuePage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route
+          path="/app"
+          element={
+            <RequireAuth>
+              <AppLayout />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<DashboardPage />} />
+          <Route path="analyses" element={<HistoryPage />} />
+          <Route path="analyses/new" element={<NewAnalysisPage />} />
+          <Route path="analyses/:id" element={<AnalysisPage />} />
+          <Route path="reviews" element={<ReviewQueuePage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </ErrorBoundary>
   );
 }

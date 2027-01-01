@@ -1,12 +1,13 @@
-"""Certification : preuve arithmétique de bout en bout du document corrigé.
+"""Certification: arithmetic proof of the whole corrected document.
 
-Chaque relation est enregistrée avec sa tolérance et son ratio d'écart, donc
-lisible et vérifiable a posteriori. Deux natures de relations :
-  - bloquantes : leur échec interdit la certification ;
-  - indicatives : elles peuvent légitimement ne pas tenir (un net à payer
-    diffère du TTC en cas d'acompte, de retenue ou d'arrondi commercial).
+Each relation is recorded with its tolerance and its gap, so it can be read and checked
+afterwards. Two kinds of relations:
+  - blocking: the document is not certified if one fails;
+  - informative: they may fail for a good reason (the amount due differs from the total
+    including tax after a deposit, a retention or a rounding).
 """
 
+from collections import Counter
 from decimal import Decimal
 
 from .tolerance import q3, quality, ratio
@@ -14,48 +15,47 @@ from .tolerance import q3, quality, ratio
 
 def _link(links, name, lhs, rhs, allowed, blocking=True):
     if lhs is None or rhs is None:
-        links.append({"relation": name, "statut": "ignorée",
-                      "raison": "valeur manquante", "bloquante": blocking})
-        return None
+        links.append({"relation": name, "status": "skipped",
+                      "reason": "missing value", "blocking": blocking})
+        return
     r = ratio(lhs, rhs, allowed)
     ok = r is not None and r <= 1
-    links.append({"relation": name, "statut": "ok" if ok else "échec",
-                  "gauche": str(q3(lhs)), "droite": str(q3(rhs)),
-                  "écart": str(q3(abs(lhs - rhs))), "tolérance": str(q3(allowed)),
-                  "ratio": str(q3(r)), "bloquante": blocking})
-    return ok
+    links.append({"relation": name, "status": "ok" if ok else "failed",
+                  "left": str(q3(lhs)), "right": str(q3(rhs)),
+                  "gap": str(q3(abs(lhs - rhs))), "tolerance": str(q3(allowed)),
+                  "ratio": str(q3(r)), "blocking": blocking})
 
 
-def stamp_convention(nH, mtva, timbre, ttc, net_pay):
-    """Le droit de timbre est tantôt inclus dans le total TTC, tantôt ajouté
-    seulement au net à payer. Aucune convention n'est supposée : on retient
-    celle qui referme le mieux les deux relations du document.
+def stamp_convention(net, vat, stamp, total, due):
+    """The stamp duty is sometimes included in the total including tax, sometimes added
+    only to the amount due. Nothing is assumed: the convention kept is the one that best
+    closes the two relations of the document.
 
-    Retourne (libellé, part du timbre dans le TTC, part dans le net à payer)."""
-    if not timbre:
-        return "sans droit de timbre", Decimal(0), Decimal(0)
+    Returns (label, share of the stamp in the total, share in the amount due)."""
+    if not stamp:
+        return "no stamp duty", Decimal(0), Decimal(0)
 
     options = []
-    for label, share in (("timbre inclus dans le totalTTC", timbre),
-                         ("timbre ajouté après le totalTTC", Decimal(0))):
+    for label, share in (("stamp duty included in totalInclTax", stamp),
+                         ("stamp duty added after totalInclTax", Decimal(0))):
         gap = Decimal(0)
-        if None not in (nH, mtva, ttc):
-            gap += abs(nH + mtva + share - ttc)
-        if None not in (ttc, net_pay):
-            gap += abs(ttc + (timbre - share) - net_pay)
+        if None not in (net, vat, total):
+            gap += abs(net + vat + share - total)
+        if None not in (total, due):
+            gap += abs(total + (stamp - share) - due)
         options.append((gap, label, share))
     options.sort(key=lambda o: o[0])
     _, label, share = options[0]
-    return label, share, timbre - share
+    return label, share, stamp - share
 
 
 def certify_document(doc, tol):
-    """Rejoue toutes les relations sur le document corrigé.
+    """Check every relation on the corrected document.
 
-    Retourne un certificat contenant les relations, les ratios d'écart et les
-    notes de qualité utilisées par le score de confiance."""
-    lines = doc.get("lignes") or []
-    totals = doc.get("totaux") or {}
+    Returns a certificate with the relations, their gaps and the marks used by the
+    confidence score."""
+    lines = doc.get("lines") or []
+    totals = doc.get("totals") or {}
     links = []
 
     gross_sum = net_sum = Decimal(0)
@@ -64,71 +64,68 @@ def certify_document(doc, tol):
     n_net = 0
 
     for i, ln in enumerate(lines, 1):
-        q, pu, mt = ln.get("quantite"), ln.get("prixUnitaireHT"), ln.get("montantHT")
-        rem = ln.get("tauxRemise") or Decimal(0)
-        if None in (q, pu):
+        q, price, amount = ln.get("quantity"), ln.get("unitPrice"), ln.get("amount")
+        discount = ln.get("discountRate") or Decimal(0)
+        if None in (q, price):
             have_gross = False
         else:
-            gross_sum += q * pu
+            gross_sum += q * price
             quantity += abs(q)
-        if mt is None:
+        if amount is None:
             have_net = False
         else:
-            net_sum += mt
+            net_sum += amount
             n_net += 1
-        if None not in (q, pu, mt):
-            gross = q * pu
+        if None not in (q, price, amount):
+            gross = q * price
             allowed = tol.scaled(q, gross)
-            if rem:
-                allowed += tol.rate_slack(gross, rem)
-            _link(links, f"ligne {i} : {q} x {pu} x (1 - {rem}%) = montantHT",
-                  gross * (1 - rem / 100), mt, allowed)
+            if discount:
+                allowed += tol.rate_slack(gross, discount)
+            _link(links, f"line {i}: {q} x {price} x (1 - {discount}%) = amount",
+                  gross * (1 - discount / 100), amount, allowed)
 
-    tH, nH = totals.get("totalHT"), totals.get("netHT")
-    rem, tva = totals.get("remiseTotale"), totals.get("tauxTVA")
-    mtva = totals.get("montantTVA")
-    timbre, ttc = totals.get("timbreFiscal"), totals.get("totalTTC")
-    net_pay = totals.get("netAPayer")
+    subtotal, net = totals.get("subtotal"), totals.get("netSubtotal")
+    discount, vat_rate = totals.get("totalDiscount"), totals.get("vatRate")
+    vat = totals.get("vatAmount")
+    stamp, total = totals.get("stampDuty"), totals.get("totalInclTax")
+    due = totals.get("amountDue")
 
     if have_gross:
-        _link(links, "Σ (quantité x PU) = totalHT", gross_sum, tH,
-              tol.terms(quantity + 1, tH))
+        _link(links, "Σ (quantity x unitPrice) = subtotal", gross_sum, subtotal,
+              tol.terms(quantity + 1, subtotal))
     if have_net:
-        _link(links, "Σ montantHT = netHT", net_sum, nH, tol.sum_of(n_net, nH))
-    if None not in (tH, rem):
-        _link(links, "totalHT - remiseTotale = netHT", tH - rem, nH, tol.terms(3, nH))
-    if None not in (nH, tva):
-        _link(links, f"netHT x {tva}% = montantTVA", nH * tva / 100, mtva,
-              tol.terms(tva / 100 + 1, mtva) + tol.rate_slack(nH, tva))
+        _link(links, "Σ amount = netSubtotal", net_sum, net, tol.sum_of(n_net, net))
+    if None not in (subtotal, discount):
+        _link(links, "subtotal - totalDiscount = netSubtotal", subtotal - discount, net,
+              tol.terms(3, net))
+    if None not in (net, vat_rate):
+        _link(links, f"netSubtotal x {vat_rate}% = vatAmount", net * vat_rate / 100, vat,
+              tol.terms(vat_rate / 100 + 1, vat) + tol.rate_slack(net, vat_rate))
 
-    convention, in_ttc, in_pay = stamp_convention(nH, mtva, timbre, ttc, net_pay)
-    if None not in (nH, mtva):
-        _link(links, "netHT + TVA + timbre = totalTTC" if in_ttc
-              else "netHT + TVA = totalTTC",
-              nH + mtva + in_ttc, ttc, tol.terms(4, ttc))
-    if None not in (ttc, net_pay):
-        _link(links, ("totalTTC + timbre = netAPayer" if in_pay
-                      else "totalTTC = netAPayer") + " (indicatif)",
-              ttc + in_pay, net_pay, tol.terms(3, ttc), blocking=False)
+    convention, in_total, in_due = stamp_convention(net, vat, stamp, total, due)
+    if None not in (net, vat):
+        _link(links, "netSubtotal + VAT + stamp duty = totalInclTax" if in_total
+              else "netSubtotal + VAT = totalInclTax",
+              net + vat + in_total, total, tol.terms(4, total))
+    if None not in (total, due):
+        _link(links, ("totalInclTax + stamp duty = amountDue" if in_due
+                      else "totalInclTax = amountDue") + " (informative)",
+              total + in_due, due, tol.terms(3, total), blocking=False)
 
-    blocking = [l for l in links if l["bloquante"] and l["statut"] != "ignorée"]
-    applicable = bool(blocking)
-    certified = applicable and all(l["statut"] == "ok" for l in blocking)
-
-    line_notes = [quality(Decimal(l["ratio"])) for l in links
-                  if l["statut"] != "ignorée" and l["relation"].startswith("ligne")]
-    total_notes = [quality(Decimal(l["ratio"])) for l in links
-                   if l["statut"] != "ignorée" and l["bloquante"]
-                   and not l["relation"].startswith("ligne")]
+    # Every line relation is blocking, so this list holds lines and totals.
+    checked = [link for link in links if link["blocking"] and link["status"] != "skipped"]
+    marks = [(link["relation"].startswith("line "), quality(Decimal(link["ratio"])))
+             for link in checked]
+    statuses = Counter(link["status"] for link in links)
 
     return {
-        "certified": certified,
-        "applicable": applicable,
-        "convention_timbre": convention,
-        "relations_ok": sum(1 for l in links if l["statut"] == "ok"),
-        "relations_échec": sum(1 for l in links if l["statut"] == "échec"),
-        "relations_ignorées": sum(1 for l in links if l["statut"] == "ignorée"),
-        "notes_lignes": line_notes,
-        "notes_totaux": total_notes,
+        "certified": bool(checked) and all(link["status"] == "ok" for link in checked),
+        "applicable": bool(checked),
+        "stamp_convention": convention,
+        "relations_ok": statuses["ok"],
+        "relations_failed": statuses["failed"],
+        "relations_skipped": statuses["skipped"],
+        "line_scores": [mark for is_line, mark in marks if is_line],
+        "total_scores": [mark for is_line, mark in marks if not is_line],
         "links": links,
     }

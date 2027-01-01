@@ -11,47 +11,47 @@ import { KpiCard } from '../../components/ui/Widgets.jsx';
 export default function AmountsTab({ ctx }) {
   const { analysis: a, comparison: c } = ctx;
   const docs = DOC_TYPES.map((t) => ({ type: t, doc: docByType(a, t) })).filter((x) => x.doc);
-  const devise = docByType(a, 'BC')?.devise || docs.map((d) => d.doc.devise).find(Boolean) || '';
+  const currency = docByType(a, 'PO')?.currency || docs.map((d) => d.doc.currency).find(Boolean) || '';
   const gap = invoiceGap(c);
-  const fields = TOTAL_FIELDS.filter(([f]) => docs.some(({ doc }) => doc.totaux?.[f] !== null && doc.totaux?.[f] !== undefined));
+  const fields = TOTAL_FIELDS.filter(([f]) => docs.some(({ doc }) => doc.totals?.[f] !== null && doc.totals?.[f] !== undefined));
 
-  const bcNet = docByType(a, 'BC')?.totaux?.netHT ?? docByType(a, 'BC')?.totaux?.totalHT;
-  const faNet = docByType(a, 'Facture')?.totaux?.netHT ?? docByType(a, 'Facture')?.totaux?.totalHT;
+  const orderedNet = docByType(a, 'PO')?.totals?.netSubtotal ?? docByType(a, 'PO')?.totals?.subtotal;
+  const invoicedNet = docByType(a, 'Invoice')?.totals?.netSubtotal ?? docByType(a, 'Invoice')?.totals?.subtotal;
 
   return (
     <div className="stack">
       <div className="kpi-grid">
-        <KpiCard label={`Net HT commandé ${devise ? `(${devise})` : ''}`} value={fmtMoney(bcNet)} icon={Receipt} />
+        <KpiCard label={`Ordered, before tax ${currency ? `(${currency})` : ''}`} value={fmtMoney(orderedNet)} icon={Receipt} />
         <KpiCard
-          label={`Net HT facturé ${devise ? `(${devise})` : ''}`}
-          value={gap.hasInvoice ? fmtMoney(faNet) : '—'}
+          label={`Invoiced, before tax ${currency ? `(${currency})` : ''}`}
+          value={gap.hasInvoice ? fmtMoney(invoicedNet) : '—'}
           icon={Coins}
         />
         <KpiCard
-          label="Écart net facturé / commandé"
+          label="Net gap invoiced / ordered"
           value={gap.delta ? `${gap.delta > 0 ? '+' : '−'}${fmtMoney(Math.abs(gap.delta))}` : gap.hasInvoice ? '0' : '—'}
           tone={gap.delta ? 'err' : 'neutral'}
           icon={gap.delta > 0 ? TrendingUp : TrendingDown}
           hint={
             gap.delta
               ? gap.delta > 0
-                ? 'Surfacturation sur les lignes rapprochées'
-                : 'Sous-facturation sur les lignes rapprochées'
-              : 'Sur les lignes rapprochées'
+                ? 'Over-invoiced on the matched lines'
+                : 'Under-invoiced on the matched lines'
+              : 'On the matched lines'
           }
         />
         <KpiCard
-          label="Commandé non facturé"
+          label="Ordered, not invoiced"
           value={gap.hasInvoice ? fmtMoney(gap.notInvoiced) : '—'}
           tone={gap.notInvoiced ? 'warn' : 'neutral'}
           icon={Receipt}
-          hint="Montant HT des lignes du BC absentes de la facture"
+          hint="Amount of the PO lines absent from the invoice"
         />
       </div>
 
       <Card
-        title="Comparaison des totaux"
-        subtitle="Valeurs après validation arithmétique : un total absent du document a pu être reconstruit à partir des lignes."
+        title="Comparison of the totals"
+        subtitle="Values after the arithmetic check: a total absent from the document may have been rebuilt from its lines."
         padded={false}
       >
         {fields.length ? (
@@ -59,18 +59,18 @@ export default function AmountsTab({ ctx }) {
             <table className="table table-totals">
               <thead>
                 <tr>
-                  <th>Champ</th>
+                  <th>Field</th>
                   {docs.map(({ type, doc }) => (
                     <th key={type} className="text-right">
                       <div className="th-doc">
                         <span><DocTag type={type} size="sm" /> {DOC[type].short}</span>
                         <small>
-                          {doc.numero || '—'} · {fmtDate(doc.date)}
+                          {doc.number || '—'} · {fmtDate(doc.date)}
                         </small>
                       </div>
                     </th>
                   ))}
-                  <th className="text-center">Résultat</th>
+                  <th className="text-center">Result</th>
                 </tr>
               </thead>
               <tbody>
@@ -80,7 +80,7 @@ export default function AmountsTab({ ctx }) {
                     <tr key={f} className={chk.tone === 'err' ? 'row-bad' : ''}>
                       <td className="cell-strong">{label}</td>
                       {docs.map(({ type, doc }) => {
-                        const v = doc.totaux?.[f];
+                        const v = doc.totals?.[f];
                         return (
                           <td key={type} className="text-right mono">
                             {v === null || v === undefined ? '—' : kind === 'rate' ? fmtRate(v) : fmtMoney(v)}
@@ -97,15 +97,14 @@ export default function AmountsTab({ ctx }) {
             </table>
           </div>
         ) : (
-          <div className="table-empty">Aucun total disponible sur ces documents.</div>
+          <div className="table-empty">No total on these documents.</div>
         )}
       </Card>
 
       <div className="note note-inline">
         <Info size={16} />
-        Le bon de commande sert de référence. Un bon de livraison ne porte en général pas de
-        montants : ses totaux apparaissent alors « Non comparé ». La tolérance suit la précision
-        d'affichage des documents (le millime pour le dinar).
+        The purchase order is the reference. A delivery note usually has no amounts. The
+        tolerance follows the number of decimals printed on the documents.
       </div>
     </div>
   );

@@ -1,43 +1,41 @@
-"""Garde sémantique — droit de veto sur un appariement proposé.
+"""Semantic gate: a right of veto on a proposed match.
 
-La similarité textuelle est aveugle au sens : « stylo bleu » et « stylo rouge »
-se ressemblent à 90 % et désignent deux articles distincts. Un modèle
-d'embeddings ne sait pas proposer un appariement de façon fiable — il est trop
-permissif — mais il sait en refuser un.
+Text similarity does not see meaning: "blue pen" and "red pen" look 90% alike and are
+two different items. An embedding model cannot propose a match reliably, because it
+accepts too much, but it can refuse one.
 
-Le composant est donc un veto, jamais un proposeur, et il est facultatif :
-si le modèle n'est pas installé, il n'émet aucun avis et la cascade fonctionne
-sans lui. Il ne s'active jamais contre une référence commune : une preuve
-directe prime sur une opinion de modèle.
+The component is therefore a veto, and it is optional: if the model is not installed,
+it gives no opinion and the matching works without it. It never applies against a
+shared reference, since a direct proof comes before the opinion of a model.
 """
 
-SEUIL_VETO = 0.45          # en deçà de cette proximité de sens, l'appariement est refusé
-MODELE = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+VETO_THRESHOLD = 0.45          # below this proximity of meaning, the match is refused
+MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 
 class SemanticGate:
-    """Veto sémantique. `SemanticGate.load()` renvoie None si indisponible."""
+    """Semantic veto. `SemanticGate.load()` returns None if it is not available."""
 
-    def __init__(self, model, seuil=SEUIL_VETO):
+    def __init__(self, model, threshold=VETO_THRESHOLD):
         self._model = model
-        self._seuil = seuil
+        self._threshold = threshold
         self._cache = {}
 
     @classmethod
-    def load(cls, nom=MODELE, seuil=SEUIL_VETO):
+    def load(cls, name=MODEL, threshold=VETO_THRESHOLD):
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError:
             return None
         try:
-            return cls(SentenceTransformer(nom), seuil)
+            return cls(SentenceTransformer(name), threshold)
         except Exception:
             return None
 
-    def _vector(self, texte):
-        if texte not in self._cache:
-            self._cache[texte] = self._model.encode(texte, normalize_embeddings=True)
-        return self._cache[texte]
+    def _vector(self, text):
+        if text not in self._cache:
+            self._cache[text] = self._model.encode(text, normalize_embeddings=True)
+        return self._cache[text]
 
     def proximity(self, a, b):
         if not a or not b:
@@ -46,6 +44,6 @@ class SemanticGate:
         return round(float(sum(x * y for x, y in zip(va, vb))), 3)
 
     def rejects(self, a, b):
-        """True si les deux désignations sont sémantiquement trop éloignées."""
+        """True if the two descriptions are too far apart in meaning."""
         score = self.proximity(a, b)
-        return score is not None and score < self._seuil
+        return score is not None and score < self._threshold

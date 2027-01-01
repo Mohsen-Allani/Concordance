@@ -14,7 +14,7 @@ import { getStats, listAnalyses } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useAsync } from '../lib/useAsync.js';
 import { analysisStatus } from '../lib/status.js';
-import { fmtDateTime, fmtRelative } from '../lib/format.js';
+import { fmtDateTime, fmtRelative, plural } from '../lib/format.js';
 
 import { Card } from '../components/ui/Card.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -24,15 +24,15 @@ import { EmptyState, ErrorState, LoadingBlock } from '../components/ui/Feedback.
 import ActivityChart from '../components/charts/ActivityChart.jsx';
 
 const DIST = [
-  { key: 'ok', label: 'Conformes', tone: 'ok' },
-  { key: 'gaps', label: 'Avec écarts', tone: 'err' },
-  { key: 'review', label: 'À réviser', tone: 'warn' },
-  { key: 'scope', label: 'Hors périmètre', tone: 'muted' },
+  { key: 'ok', label: 'Match', tone: 'ok' },
+  { key: 'gaps', label: 'With mismatches', tone: 'err' },
+  { key: 'review', label: 'To review', tone: 'warn' },
+  { key: 'scope', label: 'Out of scope', tone: 'muted' },
 ];
 
 function greeting() {
   const h = new Date().getHours();
-  return h < 18 ? 'Bonjour' : 'Bonsoir';
+  if (h < 12) return 'Good morning'; return h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 export default function DashboardPage() {
@@ -51,7 +51,7 @@ export default function DashboardPage() {
   }, [list.data]);
 
   const queue = useMemo(
-    () => (list.data || []).filter((a) => a.statut === 'en attente de révision').slice(0, 5),
+    () => (list.data || []).filter((a) => a.status === 'needs_review').slice(0, 5),
     [list.data],
   );
 
@@ -61,22 +61,22 @@ export default function DashboardPage() {
     <div className="page">
       <section className="welcome">
         <div>
-          <div className="eyebrow">Tableau de bord</div>
-          <h1>{greeting()}{user?.nom ? `, ${user.nom.split(/\s+/)[0]}` : ''}</h1>
+          <div className="eyebrow">Dashboard</div>
+          <h1>{greeting()}{user?.name ? `, ${user.name.split(/\s+/)[0]}` : ''}</h1>
           <p>
-            {s?.a_reviser
-              ? `${s.a_reviser} analyse${s.a_reviser > 1 ? 's attendent' : ' attend'} votre décision. Le reste est sous contrôle.`
-              : 'Suivez vos contrôles de cohérence entre commandes, livraisons et factures.'}
+            {s?.to_review
+              ? `${plural(s.to_review, 'analysis', 'analyses')} waiting for your decision.`
+              : 'Follow the checks between your orders, deliveries and invoices.'}
           </p>
         </div>
         <div className="welcome-actions">
-          {s?.a_reviser > 0 && (
-            <Button icon={ClipboardCheck} onClick={() => navigate('/app/revisions')}>
-              Traiter les révisions
+          {s?.to_review > 0 && (
+            <Button icon={ClipboardCheck} onClick={() => navigate('/app/reviews')}>
+              Open the reviews
             </Button>
           )}
-          <Button variant="primary" icon={Plus} onClick={() => navigate('/app/analyses/nouvelle')}>
-            Nouvelle analyse
+          <Button variant="primary" icon={Plus} onClick={() => navigate('/app/analyses/new')}>
+            New analysis
           </Button>
         </div>
       </section>
@@ -89,39 +89,39 @@ export default function DashboardPage() {
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Analyses réalisées"
+              label="Analyses done"
               value={s.total}
               icon={FileStack}
               hint={
                 <>
-                  <b className="text-ok">+{s.cette_semaine}</b> cette semaine
+                  <b className="text-ok">+{s.this_week}</b> this week
                 </>
               }
             />
             <KpiCard
-              label="En attente de révision"
-              value={s.a_reviser}
-              tone={s.a_reviser ? 'warn' : 'neutral'}
+              label="Waiting for review"
+              value={s.to_review}
+              tone={s.to_review ? 'warn' : 'neutral'}
               icon={ClipboardCheck}
-              hint="Rapprochements à trancher"
-              onClick={() => navigate('/app/revisions')}
+              hint="Matches or amounts to check"
+              onClick={() => navigate('/app/reviews')}
             />
             <KpiCard
-              label="Taux de conformité"
-              value={s.pct_conformes ?? '—'}
-              unit={s.pct_conformes === null ? '' : '%'}
+              label="Match rate"
+              value={s.match_rate ?? '—'}
+              unit={s.match_rate === null ? '' : '%'}
               tone="ok"
               icon={CheckCircle2}
-              hint={`${s.conformes} / ${s.produits} produits conformes`}
+              hint={`${s.matches} of ${s.products} products match`}
             />
             <KpiCard
-              label="Écarts ce mois"
-              value={s.ecarts_mois}
-              tone={s.ecarts_mois ? 'err' : 'neutral'}
+              label="Mismatches this month"
+              value={s.month_mismatches}
+              tone={s.month_mismatches ? 'err' : 'neutral'}
               icon={AlertTriangle}
               hint={
                 <>
-                  dont <b>{s.ecarts_prix_mois}</b> écart{s.ecarts_prix_mois > 1 ? 's' : ''} de prix
+                  <b>{s.month_price_mismatches}</b> on the price
                 </>
               }
             />
@@ -129,19 +129,19 @@ export default function DashboardPage() {
 
           <div className="grid-2-1">
             <Card
-              title="Activité des 8 dernières semaines"
+              title="Activity of the last 8 weeks"
               icon={TrendingUp}
               actions={
                 <div className="legend">
                   <span><i className="legend-a" />Analyses</span>
-                  <span><i className="legend-b" />Avec écarts</span>
+                  <span><i className="legend-b" />With mismatches</span>
                 </div>
               }
             >
-              <ActivityChart weeks={s.activite} />
+              <ActivityChart weeks={s.activity} />
             </Card>
 
-            <Card title="Répartition des analyses" subtitle={`${(list.data || []).length} analyses enregistrées`}>
+            <Card title="Results of the analyses" subtitle={`${plural((list.data || []).length, 'analysis', 'analyses')} saved`}>
               <StackBar segments={distribution} height={12} />
               <ul className="dist-list">
                 {distribution.map((d) => (
@@ -157,32 +157,32 @@ export default function DashboardPage() {
 
           <div className="grid-2-1">
             <Card
-              title="Dernières analyses"
+              title="Latest analyses"
               padded={false}
               actions={
                 <Link to="/app/analyses" className="link">
-                  Tout l'historique <ArrowRight size={14} />
+                  Whole history <ArrowRight size={14} />
                 </Link>
               }
             >
-              {s.recentes.length ? (
+              {s.recent.length ? (
                 <table className="table table-hover">
                   <thead>
                     <tr>
-                      <th>Fichier</th>
-                      <th>Pièces</th>
+                      <th>File</th>
+                      <th>Documents</th>
                       <th>Date</th>
-                      <th>Confiance</th>
-                      <th>Statut</th>
+                      <th>Confidence</th>
+                      <th>Status</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {s.recentes.map((a) => (
+                    {s.recent.map((a) => (
                       <tr key={a.id} onClick={() => navigate(`/app/analyses/${a.id}`)}>
-                        <td className="cell-strong cell-ellipsis">{a.fichier}</td>
+                        <td className="cell-strong cell-ellipsis">{a.file}</td>
                         <td><DocSet types={a.documents} /></td>
                         <td className="text-muted">{fmtDateTime(a.date)}</td>
-                        <td><ConfidenceMeter value={a.confiance} compact /></td>
+                        <td><ConfidenceMeter value={a.confidence} compact /></td>
                         <td><AnalysisStatusBadge analysis={a} /></td>
                       </tr>
                     ))}
@@ -190,11 +190,11 @@ export default function DashboardPage() {
                 </table>
               ) : (
                 <EmptyState
-                  title="Aucune analyse"
-                  text="Déposez un premier PDF pour lancer un contrôle."
+                  title="No analysis yet"
+                  text="Upload a first PDF to start a check."
                   action={
-                    <Button variant="primary" icon={Plus} onClick={() => navigate('/app/analyses/nouvelle')}>
-                      Nouvelle analyse
+                    <Button variant="primary" icon={Plus} onClick={() => navigate('/app/analyses/new')}>
+                      New analysis
                     </Button>
                   }
                 />
@@ -202,29 +202,29 @@ export default function DashboardPage() {
             </Card>
 
             <Card
-              title="File de révision"
-              subtitle="Analyses qui attendent une décision"
+              title="Review queue"
+              subtitle="Analyses waiting for a decision"
               padded={false}
               actions={
-                <Link to="/app/revisions" className="link">
-                  Tout voir <ArrowRight size={14} />
+                <Link to="/app/reviews" className="link">
+                  See all <ArrowRight size={14} />
                 </Link>
               }
             >
               {queue.length ? (
                 <ul className="queue">
                   {queue.map((a) => (
-                    <li key={a.id} onClick={() => navigate(`/app/analyses/${a.id}?onglet=revision`)}>
+                    <li key={a.id} onClick={() => navigate(`/app/analyses/${a.id}?tab=review`)}>
                       <div>
-                        <strong className="cell-ellipsis">{a.fichier}</strong>
-                        <small>{fmtRelative(a.date)} · {a.totaux?.ambigus ?? 0} à trancher</small>
+                        <strong className="cell-ellipsis">{a.file}</strong>
+                        <small>{fmtRelative(a.date)} · {a.totals?.ambiguous ?? 0} to settle</small>
                       </div>
                       <ArrowRight size={15} />
                     </li>
                   ))}
                 </ul>
               ) : (
-                <EmptyState icon={CheckCircle2} title="Rien à réviser" text="Toutes les analyses sont tranchées." />
+                <EmptyState icon={CheckCircle2} title="Nothing to review" text="Every analysis is settled." />
               )}
             </Card>
           </div>

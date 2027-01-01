@@ -1,8 +1,5 @@
-/* Contrat d'affichage — identique à l'ancienne interface et au rapport PDF :
- *   quantité : sans décimales inutiles        ("4.000"  -> "4")
- *   montants : 3 décimales fixes, virgule     ("37.5"   -> "37,500")
- *   taux     : nombre nu, sans zéros inutiles ("15.000" -> "15")
- * Les valeurs arrivent de l'API sous forme de chaînes (Decimal sérialisés). */
+/* How values are displayed: quantities and rates without useless zeros ("4.000" -> "4"),
+ * amounts with three decimals ("37.5" -> "37.500"). The API sends numbers as strings. */
 
 const EMPTY = '—';
 const isEmpty = (v) => v === null || v === undefined || v === '';
@@ -15,21 +12,21 @@ function stripZeros(v) {
 
 export function fmtQty(v) {
   if (isEmpty(v)) return EMPTY;
-  return stripZeros(v).replace('.', ',');
+  return stripZeros(v);
 }
 
 export function fmtMoney(v) {
   if (isEmpty(v)) return EMPTY;
-  const n = parseFloat(String(v).replace(',', '.'));
+  const n = parseFloat(v);
   if (Number.isNaN(n)) return String(v);
-  const [ent, dec] = Math.abs(n).toFixed(3).split('.');
-  const groups = ent.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  return `${n < 0 ? '−' : ''}${groups},${dec}`;
+  const [whole, decimals] = Math.abs(n).toFixed(3).split('.');
+  const groups = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${n < 0 ? '−' : ''}${groups}.${decimals}`;
 }
 
 export function fmtRate(v) {
   if (isEmpty(v)) return EMPTY;
-  return stripZeros(v).replace('.', ',');
+  return stripZeros(v);
 }
 
 export function fmtSigned(v, formatter = fmtMoney) {
@@ -43,14 +40,14 @@ export function fmtDate(iso) {
   if (!iso) return EMPTY;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 export function fmtDateTime(iso) {
   if (!iso) return EMPTY;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return `${fmtDate(iso)} · ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${fmtDate(iso)} · ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 export function fmtRelative(iso) {
@@ -58,10 +55,10 @@ export function fmtRelative(iso) {
   const d = new Date(iso);
   const diff = (Date.now() - d.getTime()) / 1000;
   if (Number.isNaN(diff)) return EMPTY;
-  if (diff < 60) return "à l'instant";
-  if (diff < 3600) return `il y a ${Math.floor(diff / 60)} min`;
-  if (diff < 86400) return `il y a ${Math.floor(diff / 3600)} h`;
-  if (diff < 7 * 86400) return `il y a ${Math.floor(diff / 86400)} j`;
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  if (diff < 7 * 86400) return `${Math.floor(diff / 86400)} d ago`;
   return fmtDate(iso);
 }
 
@@ -72,11 +69,11 @@ export function fmtPercent(v, digits = 0) {
 
 export function fmtBytes(n) {
   if (!n && n !== 0) return EMPTY;
-  if (n < 1024) return `${n} o`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
-  return `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export function plural(n, singular, pluralForm) {
-  return `${n} ${n > 1 ? pluralForm || `${singular}s` : singular}`;
+  return `${n} ${n === 1 ? singular : pluralForm || `${singular}s`}`;
 }

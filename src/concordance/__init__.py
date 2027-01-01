@@ -1,14 +1,15 @@
-"""Concordance : contrôle automatique de cohérence BC / BL / Facture.
+"""Concordance: automatic consistency check of purchase orders (PO), delivery
+notes (DN) and invoices.
 
-Pipeline L0 -> L9 (voir docs/architecture.md) :
+Pipeline L0 -> L9 (see docs/architecture.md):
 
-    stages/      L0 à L6   ingestion, détection natif/scanné, prétraitement,
-                           classification, regroupement, extraction, normalisation
-    validation/  L7        solveur arithmétique, certification, score de confiance
-    comparison/  L8        rapprochement trois voies ancré sur le bon de commande
-    reporting/   L9        rapport PDF
-    db/          L9        persistance PostgreSQL (SQLAlchemy 2.0)
-    webapp/                API FastAPI et interface web
+    stages/      L0 to L6  ingestion, native/scan detection, preprocessing,
+                           classification, grouping, extraction, normalisation
+    validation/  L7        arithmetic solver, certification, confidence score
+    comparison/  L8        three-way matching anchored on the purchase order
+    reporting/   L9        PDF report
+    db/          L9        PostgreSQL storage (SQLAlchemy 2.0)
+    webapp/                FastAPI application
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

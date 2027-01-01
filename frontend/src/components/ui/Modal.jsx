@@ -24,7 +24,7 @@ export default function Modal({ open, title, subtitle, onClose, children, footer
             <h3>{title}</h3>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Fermer">
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </header>

@@ -1,23 +1,25 @@
+"""L5: structured reading of one document, asked to the model."""
+
 import json
 from pathlib import Path
 
 from google.genai import types
 
-PROMPT = """Tu es un extracteur de documents commerciaux.
+PROMPT = """You extract data from business documents.
 
-Toutes les pages fournies appartiennent AU MÊME document : assemble les lignes
-et les totaux à travers les pages, même s'ils sont répartis ou dans le désordre.
+All the pages provided belong to THE SAME document: gather the lines and the
+totals across the pages, even if they are spread out or out of order.
 
-Procède en deux temps :
-1. le tableau des lignes de produits ;
-2. un balayage séparé de l'en-tête et du pied de page pour les champs isolés
-   (numéro, dates, identifiants fiscaux, totaux, net à payer).
+Work in two steps:
+1. the table of product lines;
+2. a separate look at the header and the footer for the isolated fields
+   (number, dates, tax identifiers, totals, amount due).
 
-Reproduis chaque valeur numérique, monétaire ou de date exactement telle
-qu'imprimée, sans reformater ni convertir.
+Copy every number, amount and date exactly as printed, without reformatting or
+converting it.
 
-Si une information est absente, illisible ou incertaine, renvoie null.
-Ne devine jamais une valeur plausible.
+If a piece of information is absent, unreadable or uncertain, return null.
+Never guess a plausible value.
 """
 
 

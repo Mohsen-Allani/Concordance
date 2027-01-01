@@ -1,13 +1,11 @@
-"""Connexion à la base de données.
+"""Connection to the database.
 
-L'URL est lue dans DATABASE_URL (jamais codée en dur), au premier usage et non
-à l'import : importer le paquet ne requiert aucune base, ce qui permet de
-lancer les étages du pipeline, le moteur de comparaison et les tests sans
-PostgreSQL. Format :
+The URL is read from DATABASE_URL on first use, not on import: the pipeline
+stages, the comparison engine and the tests run without PostgreSQL. Format:
 
-    postgresql+psycopg://utilisateur:motdepasse@localhost:5432/concordance
+    postgresql+psycopg://user:password@localhost:5432/concordance
 
-SQLite est accepté pour les tests (voir tests/conftest.py).
+SQLite is accepted for the tests (see tests/conftest.py).
 """
 
 from sqlalchemy import create_engine
@@ -30,7 +28,7 @@ def _build_engine(url: str) -> Engine:
     if url.startswith("sqlite"):
         kwargs = {"connect_args": {"check_same_thread": False}}
         if url in ("sqlite://", "sqlite:///:memory:") or ":memory:" in url:
-            kwargs["poolclass"] = StaticPool       # une seule base partagée en mémoire
+            kwargs["poolclass"] = StaticPool       # one shared database in memory
         return create_engine(url, **kwargs)
     return create_engine(url, pool_pre_ping=True)
 
@@ -44,7 +42,7 @@ def get_engine() -> Engine:
 
 
 def new_session() -> Session:
-    """Nouvelle session. À utiliser comme gestionnaire de contexte :
+    """New session, to use as a context manager:
 
         with new_session() as session, session.begin():
             ...
@@ -54,7 +52,7 @@ def new_session() -> Session:
 
 
 def reset_engine() -> None:
-    """Oublie le moteur courant (tests, changement de DATABASE_URL)."""
+    """Forget the current engine (tests, change of DATABASE_URL)."""
     global _engine, _factory
     if _engine is not None:
         _engine.dispose()

@@ -1,17 +1,15 @@
-"""Solveur du bloc des totaux.
+"""Solver of the totals block.
 
-Cinq champs sont liés par des égalités comptables. Chaque champ reçoit des
-valeurs candidates : celle qui a été lue, plus celles que les équations
-permettent de déduire des autres. Toutes les combinaisons sont évaluées, et la
-meilleure est celle qui satisfait le plus de relations en modifiant le moins la
-lecture d'origine — « le moins » étant mesuré en proportion de la magnitude du
-document, non en unités monétaires absolues.
+Five fields are linked by accounting equalities. Each field gets candidate values: the
+one that was read, plus those that the equations give from the others. Every
+combination is evaluated. The best one satisfies the most relations while changing the
+original reading the least, "the least" being measured as a share of the document's
+size and not in money.
 
-L'ambiguïté est réservée au doute réel : une reconstruction concurrente ne
-compte que si elle égale la meilleure sur les trois critères de classement, et
-seuls les champs absents du document peuvent diverger. Un champ effectivement
-lu constitue une preuve directe : aucune combinaison ne peut le remettre en
-cause.
+Ambiguity is kept for a real doubt: a competing reconstruction counts only if it equals
+the best one on the three ranking criteria, and only the fields absent from the
+document can differ. A field that was really read is direct proof: no combination can
+question it.
 """
 
 from dataclasses import dataclass, field
@@ -20,10 +18,10 @@ from itertools import product
 
 from .tolerance import q3, quality, ratio
 
-CORE = ("totalHT", "netHT", "remiseTotale", "tauxTVA", "montantTVA")
+CORE = ("subtotal", "netSubtotal", "totalDiscount", "vatRate", "vatAmount")
 
-QUALITY_MARGIN = Decimal("0.02")    # en deçà, deux reconstructions sont de qualité équivalente
-COST_MARGIN = Decimal("0.05")       # en deçà, deux reconstructions coûtent autant
+QUALITY_MARGIN = Decimal("0.02")    # below it, two reconstructions are equally good
+COST_MARGIN = Decimal("0.05")       # below it, two reconstructions cost the same
 
 
 @dataclass
@@ -33,63 +31,63 @@ class SolverResult:
     satisfied: int = 0
     applicable: int = 0
     quality: Decimal = Decimal(0)
-    edit_cost: Decimal = Decimal(0)     # part de la magnitude du document modifiée
+    edit_cost: Decimal = Decimal(0)     # share of the document's size that was changed
     ambiguous: bool = False
     alternatives: list = field(default_factory=list)
     scale: Decimal = Decimal(0)
-    reconstructed: tuple = ()           # champs absents du document, donc devinés
+    reconstructed: tuple = ()           # fields absent from the document, so guessed
 
 
 def document_scale(totals, sums):
-    """Magnitude de référence du document : sert d'échelle à tout ce qui est relatif."""
-    values = [sums.gross, sums.net,
-              totals.get("totalHT"), totals.get("netHT"), totals.get("totalTTC")]
+    """Size of the document: the scale of everything that is relative."""
+    values = [sums.gross, sums.net, totals.get("subtotal"), totals.get("netSubtotal"),
+              totals.get("totalInclTax")]
     values = [abs(v) for v in values if v is not None]
     return max(values) if values else Decimal(0)
 
 
 def _candidates(read, sums, rate):
-    """Valeurs plausibles par champ : la lecture + toutes les déductions possibles."""
+    """Plausible values of each field: the reading and every possible deduction."""
+    subtotal, net, discount, vat_rate, vat = (read[k] for k in CORE)
     cand = {k: [] for k in CORE}
 
     def add(k, v):
         if v is None:
             return
         v = q3(v)
-        if v < 0 or v in cand[k]:
-            return
-        cand[k].append(v)
+        if v >= 0 and v not in cand[k]:
+            cand[k].append(v)
 
     for k in CORE:
         add(k, read[k])
 
-    add("totalHT", sums.gross)
-    if None not in (read["netHT"], read["remiseTotale"]):
-        add("totalHT", read["netHT"] + read["remiseTotale"])
+    add("subtotal", sums.gross)
+    if None not in (net, discount):
+        add("subtotal", net + discount)
 
-    add("netHT", sums.net)
-    if None not in (read["totalHT"], read["remiseTotale"]):
-        add("netHT", read["totalHT"] - read["remiseTotale"])
-    if read["tauxTVA"] not in (None, 0) and read["montantTVA"] is not None:
-        add("netHT", read["montantTVA"] / (read["tauxTVA"] / 100))
+    add("netSubtotal", sums.net)
+    if None not in (subtotal, discount):
+        add("netSubtotal", subtotal - discount)
+    if vat_rate not in (None, 0) and vat is not None:
+        add("netSubtotal", vat / (vat_rate / 100))
 
-    add("remiseTotale", Decimal(0))
-    if None not in (read["totalHT"], read["netHT"]):
-        add("remiseTotale", read["totalHT"] - read["netHT"])
+    add("totalDiscount", Decimal(0))
+    if None not in (subtotal, net):
+        add("totalDiscount", subtotal - net)
     if None not in (sums.gross, sums.net):
-        add("remiseTotale", sums.gross - sums.net)
-    if rate is not None and sums.gross is not None:
-        add("remiseTotale", sums.gross * rate / 100)
+        add("totalDiscount", sums.gross - sums.net)
+    if None not in (rate, sums.gross):
+        add("totalDiscount", sums.gross * rate / 100)
 
-    if read["netHT"] not in (None, 0) and read["montantTVA"] is not None:
-        add("tauxTVA", read["montantTVA"] / read["netHT"] * 100)
-    if sums.net not in (None, 0) and read["montantTVA"] is not None:
-        add("tauxTVA", read["montantTVA"] / sums.net * 100)
+    if net not in (None, 0) and vat is not None:
+        add("vatRate", vat / net * 100)
+    if sums.net not in (None, 0) and vat is not None:
+        add("vatRate", vat / sums.net * 100)
 
-    if None not in (read["netHT"], read["tauxTVA"]):
-        add("montantTVA", read["netHT"] * read["tauxTVA"] / 100)
-    if sums.net is not None and read["tauxTVA"] is not None:
-        add("montantTVA", sums.net * read["tauxTVA"] / 100)
+    if None not in (net, vat_rate):
+        add("vatAmount", net * vat_rate / 100)
+    if None not in (sums.net, vat_rate):
+        add("vatAmount", sums.net * vat_rate / 100)
 
     for k in CORE:
         if not cand[k]:
@@ -97,8 +95,8 @@ def _candidates(read, sums, rate):
     return cand
 
 
-def _score(a, sums, rate, tol):
-    """Nombre de relations satisfaites et qualité moyenne, tolérances propagées."""
+def _score(values, sums, rate, tol):
+    """Number of relations satisfied and average quality."""
     satisfied = applicable = 0
     total_quality = Decimal(0)
 
@@ -112,80 +110,73 @@ def _score(a, sums, rate, tol):
         if r <= 1:
             satisfied += 1
 
-    tH, nH, rem = a["totalHT"], a["netHT"], a["remiseTotale"]
-    tva, mtva = a["tauxTVA"], a["montantTVA"]
+    subtotal, net, discount, vat_rate, vat = (values[k] for k in CORE)
 
     if sums.gross is not None:
-        test(tH, sums.gross, tol.terms(sums.quantity + 1, tH))
+        test(subtotal, sums.gross, tol.terms(sums.quantity + 1, subtotal))
     if sums.net is not None:
-        test(nH, sums.net, tol.sum_of(sums.count, nH))
-    if None not in (tH, rem):
-        test(tH - rem, nH, tol.terms(3, nH))
-    if None not in (nH, tva):
-        test(nH * tva / 100, mtva,
-             tol.terms(tva / 100 + 1, mtva) + tol.rate_slack(nH, tva))
-    if rate is not None and sums.gross is not None:
-        test(rem, sums.gross * rate / 100,
-             tol.terms(sums.quantity + 1, rem) + tol.rate_slack(sums.gross, rate))
+        test(net, sums.net, tol.sum_of(sums.count, net))
+    if None not in (subtotal, discount):
+        test(subtotal - discount, net, tol.terms(3, net))
+    if None not in (net, vat_rate):
+        test(net * vat_rate / 100, vat,
+             tol.terms(vat_rate / 100 + 1, vat) + tol.rate_slack(net, vat_rate))
+    if None not in (rate, sums.gross):
+        test(discount, sums.gross * rate / 100,
+             tol.terms(sums.quantity + 1, discount) + tol.rate_slack(sums.gross, rate))
 
     mean = total_quality / applicable if applicable else Decimal(0)
     return satisfied, applicable, mean
 
 
 def _edit_cost(assignment, read, scale, tol):
-    """Coût d'une reconstruction : somme des écarts à la lecture, rapportée à
-    la magnitude du document."""
-    cost = Decimal(0)
-    base = scale if scale else tol.quantum
-    for k in CORE:
-        rv, av = read.get(k), assignment.get(k)
-        if rv is None or av is None or k == "tauxTVA":
-            continue
-        cost += abs(av - rv)
-    return cost / base
+    """Cost of a reconstruction: sum of the gaps with the reading, as a share of the
+    document's size."""
+    cost = sum((abs(assignment[k] - read[k]) for k in CORE
+                if k != "vatRate" and None not in (read[k], assignment[k])), Decimal(0))
+    return cost / (scale or tol.quantum)
 
 
 def reconcile_totals(totals, sums, rate, tol):
-    """Reconstruit le bloc des totaux et signale une ambiguïté matérielle."""
+    """Rebuild the totals block and report a material ambiguity."""
     read = {k: totals.get(k) for k in CORE}
     scale = document_scale(totals, sums)
     cand = _candidates(read, sums, rate)
 
     scored = []
     for combo in product(*(cand[k] for k in CORE)):
-        a = dict(zip(CORE, combo))
-        satisfied, applicable, mean = _score(a, sums, rate, tol)
-        cost = _edit_cost(a, read, scale, tol)
-        scored.append((satisfied, mean, -cost, a, applicable))
+        values = dict(zip(CORE, combo))
+        satisfied, applicable, mean = _score(values, sums, rate, tol)
+        cost = _edit_cost(values, read, scale, tol)
+        scored.append((satisfied, mean, -cost, values, applicable))
 
-    scored.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
-    best_sat, best_quality, best_cost, best, applicable = scored[0]
+    scored.sort(key=lambda t: t[:3], reverse=True)
+    best_satisfied, best_quality, best_cost, best, applicable = scored[0]
 
     material = tol.material(scale)
-    reconstructed = tuple(k for k in CORE if read.get(k) is None)
+    reconstructed = tuple(k for k in CORE if read[k] is None)
 
     ambiguous, alternatives = False, []
-    for satisfied, mean, cost, a, _ in scored[1:]:
-        if satisfied < best_sat:
+    for satisfied, mean, cost, values, _ in scored[1:]:
+        if satisfied < best_satisfied:
             break
-        if best_quality - mean > QUALITY_MARGIN:
+        if best_quality - mean > QUALITY_MARGIN or best_cost - cost > COST_MARGIN:
             continue
-        if best_cost - cost > COST_MARGIN:
-            continue
-        diverging = {k: (best[k], a[k]) for k in reconstructed
-                     if None not in (best[k], a[k]) and abs(best[k] - a[k]) > material}
+        diverging = {k: (best[k], values[k]) for k in reconstructed
+                     if None not in (best[k], values[k])
+                     and abs(best[k] - values[k]) > material}
         if not diverging:
             continue
         ambiguous = True
         if len(alternatives) < 3:
             alternatives.append({
-                "assignation": {k: str(a[k]) for k in CORE if a[k] is not None},
-                "relations_satisfaites": satisfied,
-                "qualité": str(q3(mean)),
-                "coût_relatif": str(q3(-cost)),
-                "champs_divergents": {k: [str(v[0]), str(v[1])] for k, v in diverging.items()},
+                "assignment": {k: str(v) for k, v in values.items() if v is not None},
+                "relations_satisfied": satisfied,
+                "quality": str(q3(mean)),
+                "relative_cost": str(q3(-cost)),
+                "diverging_fields": {k: [str(a), str(b)] for k, (a, b) in diverging.items()},
             })
 
-    return SolverResult(best=best, read=read, satisfied=best_sat, applicable=applicable,
+    return SolverResult(best=best, read=read, satisfied=best_satisfied, applicable=applicable,
                         quality=best_quality, edit_cost=-best_cost, ambiguous=ambiguous,
                         alternatives=alternatives, scale=scale, reconstructed=reconstructed)

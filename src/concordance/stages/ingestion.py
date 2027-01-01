@@ -1,3 +1,5 @@
+"""L0: split the PDF into pages and render each one as an image."""
+
 from pathlib import Path
 
 import pymupdf

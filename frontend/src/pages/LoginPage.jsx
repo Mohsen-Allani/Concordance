@@ -18,9 +18,9 @@ import Logo from '../components/brand/Logo.jsx';
 import { ReportCard } from './landing/Illustrations.jsx';
 
 const POINTS = [
-  { icon: FileSearch, title: 'Lecture automatique', text: 'BC, BL et factures, natifs ou scannés.' },
-  { icon: ShieldCheck, title: 'Contrôle arithmétique', text: 'Quantités, prix, remises, TVA et totaux.' },
-  { icon: GitCompareArrows, title: 'Rapprochement trois voies', text: 'Chaque ligne confrontée à la commande.' },
+  { icon: FileSearch, title: 'Automatic reading', text: 'Orders, delivery notes and invoices, native or scanned.' },
+  { icon: ShieldCheck, title: 'Arithmetic check', text: 'Quantities, prices, discounts, VAT and totals.' },
+  { icon: GitCompareArrows, title: 'Three-way matching', text: 'Every line compared with the order.' },
 ];
 
 export default function LoginPage() {
@@ -40,7 +40,7 @@ export default function LoginPage() {
       await login(email.trim(), password);
       navigate(location.state?.from?.pathname || '/app', { replace: true });
     } catch (err) {
-      setError(err.message || 'Connexion refusée');
+      setError(err.message || 'Login refused');
     } finally {
       setBusy(false);
     }
@@ -54,11 +54,11 @@ export default function LoginPage() {
         </Link>
 
         <div className="login-pitch">
-          <span className="pill pill-dark">Espace de contrôle</span>
+          <span className="pill pill-dark">Workspace</span>
           <h1>
-            Ce qui est commandé, livré et facturé, <em>enfin d'accord.</em>
+            What was ordered, delivered and invoiced, <em>finally in agreement.</em>
           </h1>
-          <p>Connectez-vous pour déposer vos documents et suivre vos contrôles.</p>
+          <p>Log in to upload your documents and follow your checks.</p>
         </div>
 
         <div className="login-visual">
@@ -82,74 +82,74 @@ export default function LoginPage() {
 
       <section className="login-main">
         <Link to="/" className="login-back">
-          <ArrowLeft size={15} /> Retour à l'accueil
+          <ArrowLeft size={15} /> Back to the home page
         </Link>
 
         {status === 'authenticated' ? (
           <div className="login-form">
             <div className="login-form-head">
-              <h2>Vous êtes déjà connecté</h2>
+              <h2>You are already logged in</h2>
               <p>
-                Session ouverte au nom de <b>{user?.nom}</b>
+                Logged in as <b>{user?.name}</b>
                 {user?.email ? ` (${user.email})` : ''}.
               </p>
             </div>
             <Button variant="primary" size="lg" className="btn-block" icon={ArrowRight} onClick={() => navigate('/app')}>
-              Accéder à mon espace
+              Open my workspace
             </Button>
             <Button size="lg" className="btn-block" icon={LogOut} onClick={logout}>
-              Changer de compte
+              Use another account
             </Button>
           </div>
         ) : (
-        <form className="login-form" onSubmit={submit}>
-          <div className="login-form-head">
-            <h2>Bon retour 👋</h2>
-            <p>Identifiez-vous avec votre compte professionnel.</p>
-          </div>
-
-          <label className="field">
-            <span className="field-label">Adresse e-mail</span>
-            <span className="input-icon">
-              <Mail size={16} />
-              <input
-                type="email"
-                autoComplete="username"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="prenom.nom@entreprise.com"
-              />
-            </span>
-          </label>
-          <label className="field">
-            <span className="field-label">Mot de passe</span>
-            <span className="input-icon">
-              <Lock size={16} />
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-              />
-            </span>
-          </label>
-
-          {error && (
-            <div className="form-error">
-              <AlertCircle size={16} /> {error}
+          <form className="login-form" onSubmit={submit}>
+            <div className="login-form-head">
+              <h2>Welcome back</h2>
+              <p>Log in with your account.</p>
             </div>
-          )}
 
-          <Button type="submit" variant="primary" size="lg" loading={busy} className="btn-block">
-            Se connecter
-          </Button>
-          <p className="login-help">
-            Pas encore de compte ? <Link to="/inscription">Créer un compte</Link>
-          </p>
-        </form>
+            <label className="field">
+              <span className="field-label">E-mail address</span>
+              <span className="input-icon">
+                <Mail size={16} />
+                <input
+                  type="email"
+                  autoComplete="username"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@company.com"
+                />
+              </span>
+            </label>
+            <label className="field">
+              <span className="field-label">Password</span>
+              <span className="input-icon">
+                <Lock size={16} />
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                />
+              </span>
+            </label>
+
+            {error && (
+              <div className="form-error">
+                <AlertCircle size={16} /> {error}
+              </div>
+            )}
+
+            <Button type="submit" variant="primary" size="lg" loading={busy} className="btn-block">
+              Log in
+            </Button>
+            <p className="login-help">
+              No account yet? <Link to="/register">Create an account</Link>
+            </p>
+          </form>
         )}
       </section>
     </div>

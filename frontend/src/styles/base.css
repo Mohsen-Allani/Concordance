@@ -58,7 +58,7 @@ code {
   }
 }
 
-/* Utilitaires */
+/* Utilities */
 .mono {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;

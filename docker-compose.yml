@@ -30,7 +30,7 @@ services:
     volumes:
       - appdata:/app/data
 
-  # Interface React : http://localhost:5173
+  # React interface: http://localhost:5173
   frontend:
     build: ./frontend
     depends_on:

@@ -1,4 +1,4 @@
-/* Histogramme groupé des 8 dernières semaines (SVG, sans dépendance). */
+/* Grouped bars of the last 8 weeks (SVG, no dependency). */
 export default function ActivityChart({ weeks = [] }) {
   const W = 640;
   const H = 220;
@@ -17,7 +17,7 @@ export default function ActivityChart({ weeks = [] }) {
   const y = (v) => pad.top + innerH - (innerH * v) / top;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Activité hebdomadaire">
+    <svg viewBox={`0 0 ${W} ${H}`} className="chart" role="img" aria-label="Weekly activity">
       {ticks.map((t) => (
         <g key={t}>
           <line x1={pad.left} x2={W - pad.right} y1={y(t)} y2={y(t)} className="chart-grid" />
@@ -31,10 +31,10 @@ export default function ActivityChart({ weeks = [] }) {
         return (
           <g key={w.label}>
             <rect x={cx - barW - 2} y={y(w.analyses)} width={barW} height={Math.max(0, y(0) - y(w.analyses))} rx="3" className="chart-bar-a">
-              <title>{`${w.label} : ${w.analyses} analyse(s)`}</title>
+              <title>{`${w.label}: ${w.analyses} analyses`}</title>
             </rect>
-            <rect x={cx + 2} y={y(w.avec_ecarts)} width={barW} height={Math.max(0, y(0) - y(w.avec_ecarts))} rx="3" className="chart-bar-b">
-              <title>{`${w.label} : ${w.avec_ecarts} avec écarts`}</title>
+            <rect x={cx + 2} y={y(w.with_mismatches)} width={barW} height={Math.max(0, y(0) - y(w.with_mismatches))} rx="3" className="chart-bar-b">
+              <title>{`${w.label}: ${w.with_mismatches} with mismatches`}</title>
             </rect>
             <text x={cx} y={H - 8} className="chart-axis" textAnchor="middle">
               {w.label}

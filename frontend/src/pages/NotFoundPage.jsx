@@ -10,11 +10,11 @@ export default function NotFoundPage() {
     <div className="page">
       <EmptyState
         icon={Compass}
-        title="Page introuvable"
-        text="L'adresse demandée n'existe pas."
+        title="Page not found"
+        text="This address does not exist."
         action={
           <Button variant="primary" onClick={() => navigate('/app')}>
-            Retour au tableau de bord
+            Back to the dashboard
           </Button>
         }
       />

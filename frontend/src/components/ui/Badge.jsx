@@ -14,8 +14,8 @@ export function AnalysisStatusBadge({ analysis }) {
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
 
-export function ProductStatusBadge({ statut }) {
-  const s = productStatus(statut);
+export function ProductStatusBadge({ status }) {
+  const s = productStatus(status);
   return <Badge tone={s.tone}>{s.label}</Badge>;
 }
 

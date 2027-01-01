@@ -1,28 +1,27 @@
-"""Échelles de tolérance.
+"""Tolerances.
 
-Aucune tolérance n'est une constante monétaire : chaque écart admissible est
-déduit (1) de la précision d'affichage réellement observée dans le document et
-(2) de la magnitude des valeurs comparées. Un document au millime et un document
-à l'unité n'obtiennent donc pas la même tolérance, et une ligne de 12 000 n'est
-pas jugée avec la même marge qu'une ligne de 12.
+No tolerance is a fixed amount of money. Each accepted gap comes from (1) the printed
+precision really seen in the document and (2) the size of the values compared. A
+document printed to three decimals and one printed to whole units do not get the same
+tolerance, and a line of 12,000 is not judged with the same margin as a line of 12.
 """
 
 from collections import Counter
 from decimal import Decimal
 
-REL_FLOOR = Decimal("0.0005")     # part relative, absorbe l'échelle sur les gros montants
-MATERIAL_REL = Decimal("0.01")    # écart jugé « matériel » (1 % de la magnitude du document)
+REL_FLOOR = Decimal("0.0005")     # relative share, absorbs the scale on large amounts
+MATERIAL_REL = Decimal("0.01")    # gap judged "material" (1% of the document's size)
 MIN_QUANTUM = Decimal("0.001")
 MAX_QUANTUM = Decimal("0.01")
 DEFAULT_QUANTUM = Decimal("0.01")
 
-_MONEY_LINE = ("prixUnitaireHT", "montantHT")
-_MONEY_TOTAL = ("totalHT", "remiseTotale", "netHT", "montantTVA",
-                "timbreFiscal", "totalTTC", "netAPayer")
+_MONEY_LINE = ("unitPrice", "amount")
+_MONEY_TOTAL = ("subtotal", "totalDiscount", "netSubtotal", "vatAmount",
+                "stampDuty", "totalInclTax", "amountDue")
 
 
 def decimals(value):
-    """Nombre de décimales réellement imprimées (conservé par Decimal(str))."""
+    """Number of decimals really printed (kept by Decimal(str))."""
     if not isinstance(value, Decimal):
         return None
     exp = value.as_tuple().exponent
@@ -32,21 +31,21 @@ def decimals(value):
 
 
 def quantum_of(value, default=DEFAULT_QUANTUM):
-    """Pas d'affichage d'une valeur isolée (ex. 5,25 -> 0.01)."""
+    """Printed step of a single value (e.g. 5.25 -> 0.01)."""
     d = decimals(value)
     return default if d is None else Decimal(1).scaleb(-d)
 
 
 def infer_quantum(doc):
-    """Convention d'affichage du document = nombre de décimales le plus fréquent
-    parmi ses valeurs monétaires."""
+    """Printed step of the document: the most frequent number of decimals among its
+    amounts."""
     counts = Counter()
-    for line in doc.get("lignes") or []:
+    for line in doc.get("lines") or []:
         for f in _MONEY_LINE:
             d = decimals(line.get(f))
             if d:
                 counts[d] += 1
-    totals = doc.get("totaux") or {}
+    totals = doc.get("totals") or {}
     for f in _MONEY_TOTAL:
         d = decimals(totals.get(f))
         if d:
@@ -58,7 +57,7 @@ def infer_quantum(doc):
 
 
 class Tolerance:
-    """Traduit une relation arithmétique en écart maximal admissible."""
+    """Turns an arithmetic relation into the largest gap accepted."""
 
     def __init__(self, quantum=DEFAULT_QUANTUM, rel=REL_FLOOR):
         self.quantum = quantum
@@ -70,34 +69,29 @@ class Tolerance:
         return cls(infer_quantum(doc))
 
     def terms(self, count, reference):
-        """`count` valeurs arrondies interviennent dans la relation.
-        Chacune peut dévier d'un demi-pas ; on ajoute un plancher relatif."""
-        count = Decimal(count) if not isinstance(count, Decimal) else count
+        """`count` rounded values take part in the relation. Each may be off by half a
+        step; a relative floor is added."""
         ref = abs(reference) if reference is not None else Decimal(0)
-        return max(count, Decimal(1)) * self.half + self.rel * ref
-
-    def printed(self, reference):
-        """Une valeur imprimée face à un calcul exact."""
-        return self.terms(2, reference)
+        return max(Decimal(count), Decimal(1)) * self.half + self.rel * ref
 
     def sum_of(self, n, reference):
-        """n valeurs imprimées sommées, face à un total imprimé."""
-        return self.terms(Decimal(n) + 1, reference)
+        """n printed values added up, against a printed total."""
+        return self.terms(n + 1, reference)
 
     def scaled(self, factor, reference):
-        """Une valeur unitaire imprimée multipliée par `factor` (l'arrondi du
-        prix unitaire est multiplié par la quantité), face à une valeur imprimée."""
+        """A printed unit value multiplied by `factor` (the rounding of the unit price
+        is multiplied by the quantity), against a printed value."""
         return self.terms(abs(factor) + 1, reference)
 
     def rate_slack(self, base, rate):
-        """Marge due à l'arrondi d'un taux imprimé (5 % peut valoir 5,4 %)."""
+        """Margin for the rounding of a printed rate (5% may be 5.4%)."""
         if base is None or rate is None:
             return Decimal(0)
         return abs(base) * quantum_of(rate, Decimal(1)) / 200
 
     def material(self, scale):
-        """Seuil au-delà duquel deux reconstructions concurrentes diffèrent
-        vraiment, plutôt que par artefact d'arrondi."""
+        """Gap beyond which two competing reconstructions really differ, and not just
+        by rounding."""
         return max(self.quantum, MATERIAL_REL * abs(scale or 0))
 
 
@@ -108,15 +102,15 @@ def close(a, b, tol):
 
 
 def ratio(a, b, tol):
-    """Écart exprimé en multiples de la tolérance : <= 1 conforme, 3 = trois
-    fois trop loin. C'est cette grandeur relative qui alimente le score."""
+    """Gap in multiples of the tolerance: up to 1 is fine, 3 is three times too far.
+    The score is built on this relative value."""
     if a is None or b is None or not tol:
         return None
     return abs(a - b) / tol
 
 
 def quality(r):
-    """Ratio -> note dans [0, 1], décroissance douce au-delà de la tolérance."""
+    """Ratio -> mark between 0 and 1, decreasing smoothly beyond the tolerance."""
     if r is None:
         return None
     excess = r - 1
@@ -126,4 +120,5 @@ def quality(r):
 
 
 def q3(x):
+    """Value rounded to three decimals, for display."""
     return None if x is None else Decimal(str(x)).quantize(Decimal("0.001"))

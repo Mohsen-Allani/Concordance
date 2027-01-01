@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PurchaseOrderExtract",
+  "description": "Extraction of a purchase order (PO), rebuilt from ALL the pages provided: gather the lines and the totals even if they are spread over several pages or out of order.\n\nNo format is guaranteed. Labels, language, order and presence of columns change from one issuer to another; some documents have no heading at all and can only be read by position. Identify each piece of information by its FUNCTION in the document, never by the presence of a given word.\n\nMethod: read the table of lines first, then scan each area outside the table separately (header, title block, side blocks, boxes, footer), where the single fields are often isolated, far from their label.\n\nStrict rules:\n1. Return every number, amount or date as the raw string exactly as printed: do not convert, reformat, complete or recalculate anything. Normalisation and arithmetic checks are done later.\n2. Never calculate, deduce or copy a value from one field to another to fill a gap. An absent field stays null: a missing value can be rebuilt later, an invented one cannot and makes the check wrong.\n3. Use null for any information that is absent, unreadable or whose identification is uncertain. Uncertainty is reported by null, never by a plausible value.\n4. Return every key of the schema, including those that are null.",
+  "type": "object",
+  "properties": {
+    "number": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Number identifying THIS document. Usually close to the title or in the title block, sometimes alone in a box or at the bottom of the page. It may mix letters, digits and separators, and have a prefix. A document often quotes several numbers (its own, that of a document it refers to, an account number, a page number): keep only the one identifying this document. If unsure, keep the candidate closest to the title."
+    },
+    "date": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Issue date of THIS document, most often next to its number. The format varies (order of the parts, year on two or four digits, month in letters): keep it as it is. Do not confuse it with the other dates (expected delivery, due date, date of a quoted document, print date)."
+    },
+    "supplier": {
+      "type": "object",
+      "description": "The SELLER, to whom the order is sent. On a purchase order, the header and the logo identify the buyer who issues the document, not the seller: look for the block or field saying to whom the order is addressed, whatever its heading (abbreviated, in capitals, or a plain address block without a label). If the document has only one identity block and it is clearly the buyer's, leave these fields null rather than copying the header.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company name, as printed, without the legal form if it is visually separate."
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Internal code given to this party by the system that issued the document, if any. Short string, often next to an abbreviated label or in a cell of the title block."
+        },
+        "taxId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tax or registration identifier of the company, as printed. Headings and formats vary with the country and the issuer (tax identifier, VAT number, trade register). It appears in the identity block, but often also alone in the footer: assign it to a party only if the link is explicit or made certain by the layout, otherwise null."
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Postal address, joined into a single string if it is printed over several lines."
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "taxId",
+        "address"
+      ]
+    },
+    "customer": {
+      "type": "object",
+      "description": "The BUYER, who issues the order. On a purchase order, it is usually the header or the main identity block of the document, not an explicitly named field. Its identification may be scattered: header for the name, footer for the tax identifier.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company name, as printed."
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Code identifying this party at the other party, if mentioned."
+        },
+        "taxId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tax or registration identifier, as printed. Often in the footer or in a legal notice, away from the name: link it to this party only if the layout leaves no doubt."
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Postal address, joined into a single string."
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "taxId",
+        "address"
+      ]
+    },
+    "currency": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Currency, only if it is explicitly printed (symbol, code, or mention in the heading of a column or a total). Infer nothing from the country, the language or the format of the amounts."
+    },
+    "lines": {
+      "type": "array",
+      "description": "One entry per product actually ordered, in printed order. The layout of the columns varies: some are absent, merged, or without a heading and recognisable only by what they contain. Exclude everything that is not a product: column headings, subtotals, section breaks, carried-forward amounts, notes under the table. A product whose description continues over several printed lines, or from one page to the next, is a single entry.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Item code identifying the product in this document, usually in its own column. Do not put a line number (1, 2, 3…), a section code or a quantity here. null if the document names the products only by their label."
+          },
+          "embeddedReferences": {
+            "type": "array",
+            "description": "Secondary codes found inside the text of the description instead of a column of their own (manufacturer reference, alternative code, reference to another document). These codes are often the only reliable link when the main reference differs from one document to another for the same product: capture everything that looks like an identifier, even if its role is uncertain. Empty array if none.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Full label of the product, rebuilt as a single string if it is printed over several lines. Keep every distinctive detail (dimensions, colour, material, grade, packaging, variant): they are used later to match the documents. Do not include the content of the other columns."
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unit of measure or packaging, as abbreviated. It may have its own column or be attached to the quantity; in that case, separate it from the quantity and leave only the unit here."
+          },
+          "quantity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Quantity ordered, raw as printed, original punctuation kept: the decimal and thousands separators vary from one document to another and must not be interpreted here. If there are several quantity columns (ordered, delivered, remaining, packaging), keep the one that matches the function of the document."
+          },
+          "unitPrice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Unit price excluding tax, raw. Never calculate it from the amount and the quantity. If the document prints a single unit price without saying whether it includes tax, give it as it is. null if it is not printed."
+          },
+          "discountRate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Discount rate of this line, in whatever form it appears (own column, percentage attached to the label, separate mention). Give the rate, not the amount of the discount. null if no discount is printed for this line: do not deduce one from the gap between price and amount, this is done later."
+          },
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Amount of the line excluding tax, as printed. Never recalculate or correct it, even if it looks inconsistent: the inconsistency is a signal used later. When a discount applies, this amount is usually already net of it and so is not quantity × unit price."
+          },
+          "vatRate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "VAT rate of this line, only if it is printed on the line. null if the document gives only an overall rate."
+          },
+          "deliveryDate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expected delivery date of this line, only if the document gives one per line. null if there is a single delivery date for the whole document, or none."
+          }
+        },
+        "required": [
+          "reference",
+          "embeddedReferences",
+          "description",
+          "unit",
+          "quantity",
+          "unitPrice",
+          "discountRate",
+          "amount",
+          "vatRate",
+          "deliveryDate"
+        ]
+      }
+    },
+    "totals": {
+      "type": "object",
+      "description": "Summary block of the document, usually at the foot of the table or in a box, sometimes split over two areas or moved to the last page. Documents do not show the same rows, the same order or the same labels. Fill each field according to its function in the calculation, not its label. Leave null any total that is not printed: never put the same value in two different fields to fill the block, and never calculate an absent total; this is rebuilt later from the lines.",
+      "properties": {
+        "subtotal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Total of the lines excluding tax, BEFORE any overall discount. Rule to share with netSubtotal: if the document prints only one total excluding tax, put it here and leave netSubtotal null; if it prints two (before and after the overall discount), put the first here and the second in netSubtotal."
+        },
+        "totalDiscount": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Amount of the overall discount applied to the whole document, separate from the line discounts. Give the amount; if only a percentage is printed without its amount, leave null."
+        },
+        "netSubtotal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Base excluding tax after the overall discount, that is the amount on which the taxes are calculated. Fill it only if the document really prints a second total excluding tax, different from the first. If there is only one total excluding tax, this field stays null."
+        },
+        "vatRate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Overall VAT rate, only if a single rate applies to the whole document. If the document splits VAT by rate, leave null here and fill the rates on the lines."
+        },
+        "vatAmount": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Total amount of VAT. If the document splits it by rate, give the total of the split; if it prints only the detail without a total, leave null."
+        },
+        "stampDuty": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stamp duty or fixed fee added after VAT, when it has its own row."
+        },
+        "totalInclTax": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Total including all taxes. If the document shows only one final amount, put it here and leave amountDue null."
+        },
+        "amountDue": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Final amount actually due, only when it is printed separately from the total including tax and differs from it (deposit, retention, rounding, carried amount). null if the document shows a single final amount."
+        }
+      },
+      "required": [
+        "subtotal",
+        "totalDiscount",
+        "netSubtotal",
+        "vatRate",
+        "vatAmount",
+        "stampDuty",
+        "totalInclTax",
+        "amountDue"
+      ]
+    }
+  },
+  "required": [
+    "number",
+    "date",
+    "supplier",
+    "customer",
+    "currency",
+    "lines",
+    "totals"
+  ]
+}

@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 
-/* Fait apparaître en douceur les éléments `.reveal` quand ils entrent
- * dans l'écran (une seule fois). */
+/* Fades in the `.reveal` elements when they enter the screen (once). */
 export function useReveal(rootRef) {
   useEffect(() => {
     const root = rootRef.current;

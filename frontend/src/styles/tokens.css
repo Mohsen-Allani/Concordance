@@ -1,8 +1,7 @@
-/* Identité visuelle « Concordance » — v2.
- * Sarcelle profond (confiance, vérification) + ambre (signal, attention).
- * Les couleurs vives restent réservées aux statuts : l'œil va aux écarts. */
+/* Colours, fonts and sizes: deep teal and amber. The bright colours are kept for the
+ * statuses, so that the eye goes to the mismatches. */
 :root {
-  /* Encre et surfaces */
+  /* Ink and surfaces */
   --ink: #0a1f1c;
   --ink-2: #12302b;
   --ink-3: #1b4039;
@@ -13,12 +12,12 @@
   --border: #e0e8e5;
   --border-strong: #c7d4cf;
 
-  /* Texte */
+  /* Text */
   --text: #0f201d;
   --text-2: #4a5c57;
   --text-3: #85948f;
 
-  /* Marque */
+  /* Brand */
   --primary: #0f766e;
   --primary-strong: #0b5e57;
   --primary-bright: #14b8a6;
@@ -30,13 +29,13 @@
   --grad-brand: linear-gradient(135deg, #0f766e 0%, #14b8a6 100%);
   --grad-ink: linear-gradient(160deg, #0a1f1c 0%, #12302b 55%, #0f3d36 100%);
 
-  /* Navigation (alias conservés pour les composants) */
+  /* Navigation */
   --nav-bg: var(--ink);
   --nav-bg-2: var(--ink-2);
   --nav-text: #a9c2bc;
   --nav-muted: #5f7c75;
 
-  /* Statuts */
+  /* Statuses */
   --ok: #059669;
   --ok-soft: #ecfdf5;
   --ok-line: #a7f3d0;
@@ -56,12 +55,12 @@
   --muted-soft: #f1f5f4;
   --muted-line: #d9e2df;
 
-  /* Types de documents */
+  /* Types of documents */
   --doc-bc: #1d4ed8;
   --doc-bl: #0891b2;
   --doc-fa: #c026d3;
 
-  /* Forme */
+  /* Shape */
   --radius: 12px;
   --radius-sm: 9px;
   --radius-lg: 16px;
@@ -71,7 +70,7 @@
   --shadow-lg: 0 20px 50px rgba(10, 31, 28, 0.18);
   --ring: 0 0 0 4px rgba(20, 184, 166, 0.18);
 
-  /* Typographie */
+  /* Typography */
   --font: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
 

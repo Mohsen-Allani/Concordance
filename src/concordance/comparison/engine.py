@@ -1,281 +1,208 @@
-"""Orchestration du rapprochement trois voies (L8).
+"""Three-way matching (L8).
 
-Tout est rapproché sur le Bon de Commande, jamais deux documents cibles entre
-eux. La correspondance BL <-> Facture s'en déduit : si les deux pointent la même
-ligne du BC, elles se correspondent. Trois rapprochements indépendants
-pourraient se contredire — affirmer BL3 = BC1, Facture2 = BC1 et BL3 != Facture2
-— et rendre le rapport inexploitable. En passant par le BC, la contradiction
-devient impossible par construction.
+Everything is matched on the purchase order, never two target documents with each
+other. The link DN <-> Invoice follows: if both point to the same PO line, they
+correspond. Three independent matchings could contradict each other (DN3 = PO1,
+Invoice2 = PO1 and DN3 != Invoice2) and make the report useless. Going through the PO
+makes the contradiction impossible.
 
-Une ligne livrée ou facturée qui n'existe pas au BC ne disparaît pas : elle est
-rapprochée des autres orphelines lors d'une passe résiduelle, puis signalée
-comme « en trop » — une fois, et non une fois par document.
+A line delivered or invoiced that is not on the PO does not disappear: it is matched
+with the other unmatched lines in a last pass, then reported as "extra", once and not
+once per document.
 """
 
 from .canonical import canonicalize
-from .fields import CONFORME, ECART, NON_COMPARABLE, combined_tolerance, compare_lines
+from .fields import MATCH, MISMATCH, NOT_COMPARABLE, combined_tolerance, compare_lines, line_status
 from .identity import check_identity
 from .matching import match
 from .overrides import prepare as prepare_overrides
 
-REFERENCE = "BC"
-CIBLES = ("BL", "Facture")
+REFERENCE = "PO"
+TARGETS = ("DN", "Invoice")
 
-MANQUANT = "manquant"
-EN_TROP = "en_trop"
-AMBIGU = "ambigu"
+MISSING = "missing"
+EXTRA = "extra"
+AMBIGUOUS = "ambiguous"
 
-
-def _produit(cle):
-    return {"cle": cle, "reference": None, "designation": None,
-            "lignes": {}, "paires": {}, "statut": None, "origines": {}}
+# Status of a product: the most serious one among its pairs.
+SEVERITY = (MISMATCH, AMBIGUOUS, MISSING, MATCH, NOT_COMPARABLE)
 
 
 def _describe(line):
     return {
-        "type": line.type_document,
-        "lignes_source": list(line.indices),
-        "fusionnee": line.fusionnee,
+        "type": line.document_type,
+        "source_lines": list(line.indices),
+        "merged": line.merged,
         "reference": line.reference,
-        "designation": line.designation,
-        "unite": line.unite,
-        "quantite": line.quantite,
-        "prixUnitaireHT": line.prixUnitaireHT,
-        "tauxRemise": line.tauxRemise,
-        "montantHT": line.montantHT,
+        "description": line.description,
+        "unit": line.unit,
+        "quantity": line.quantity,
+        "unitPrice": line.unitPrice,
+        "discountRate": line.discountRate,
+        "amount": line.amount,
     }
 
 
-def _pair_status(axes):
-    if any(a["statut"] == ECART for a in axes):
-        return ECART
-    if any(a["statut"] == CONFORME for a in axes):
-        return CONFORME
-    return NON_COMPARABLE
+def _product(key, *lines):
+    """Product seen through the given lines; the first one names it."""
+    return {"key": key, "reference": lines[0].reference, "description": lines[0].description,
+            "lines": {line.document_type: _describe(line) for line in lines},
+            "pairs": {}, "status": None}
 
 
-def _synthese(produits, gauche, droite):
-    """Compte les issues d'une paire de documents."""
-    counts = {CONFORME: 0, ECART: 0, MANQUANT: 0, EN_TROP: 0,
-              AMBIGU: 0, NON_COMPARABLE: 0}
-    cle = f"{gauche}↔{droite}"
-    for p in produits:
-        statut = (p["paires"].get(cle) or {}).get("statut")
-        if statut in counts:
-            counts[statut] += 1
-    return counts
+def _compared_pair(a, b, tolerance, **details):
+    axes = compare_lines(a, b, tolerance)
+    return {"status": line_status(axes), **details, "axes": axes}
 
 
-def compare_analysis(documents, gate=None, resolutions=None, overrides=None):
-    """`documents` : {type -> document validé (corrected_document)}.
+def _po_products(lines, matchings, tolerances):
+    """One product per PO line, compared with the line matched in each target."""
+    products = [_product(f"{REFERENCE}:{i}", line) for i, line in enumerate(lines[REFERENCE])]
+    for t, matching in matchings.items():
+        pair = f"{REFERENCE}↔{t}"
+        for i, (j, score, evidence) in sorted(matching.pairs.items()):
+            products[i]["lines"][t] = _describe(lines[t][j])
+            products[i]["pairs"][pair] = _compared_pair(
+                lines[REFERENCE][i], lines[t][j], tolerances[pair],
+                match_score=score, evidence=evidence)
+        for i in matching.reference_only:
+            products[i]["pairs"][pair] = {
+                "status": MISSING, "message": f"on the {REFERENCE}, not on the {t}"}
+        for a in matching.ambiguous:
+            products[a["reference_index"]]["pairs"][pair] = {
+                "status": AMBIGUOUS, "reason": a["reason"], "candidates": a["candidates"]}
 
-    `resolutions` : {"BC↔BL" | "BC↔Facture" -> {index ligne BC -> index ligne
-    cible}} — décisions prises par l'opérateur sur des ambiguïtés signalées
-    lors d'une exécution précédente. La comparaison est alors rejouée avec ces
-    paires verrouillées. Les index sont ceux des lignes canoniques, publiés
-    dans les enregistrements d'ambiguïté.
+    # DN <-> Invoice follows from the two matchings on the PO.
+    if len(matchings) == 2:
+        (a, in_a), (b, in_b) = matchings.items()
+        for i, product in enumerate(products):
+            if i in in_a.pairs and i in in_b.pairs:
+                product["pairs"][f"{a}↔{b}"] = _compared_pair(
+                    lines[a][in_a.pairs[i][0]], lines[b][in_b.pairs[i][0]],
+                    tolerances[f"{a}↔{b}"],
+                    inferred=f"both lines point to the same {REFERENCE} line")
+    return products
 
-    `overrides` : révisions de l'opérateur au format documenté dans
-    comparison/overrides.py — affectations (dont fusions) et détachements,
-    en index de lignes d'origine. C'est le mécanisme complet, dont
-    `resolutions` est un sous-ensemble historique ; en cas de conflit, les
-    overrides priment.
 
-    Retourne un dictionnaire prêt à être sérialisé et à alimenter le rapport.
+def _extra_products(lines, matchings, tolerances, exclusions, gate):
+    """Target lines absent from the PO, matched with each other when both targets
+    have one. Returns (products, ambiguities)."""
+    unmatched = {t: [lines[t][j] for j in m.target_only] for t, m in matchings.items()}
+    products, ambiguities, used = [], [], set()
+
+    def not_on_po(t):
+        return {"status": EXTRA, "message": f"on the {t}, not on the {REFERENCE}"}
+
+    if len(matchings) == 2:
+        a, b = matchings
+        pair = f"{a}↔{b}"
+        rest = match(unmatched[a], unmatched[b], gate)
+        ambiguities = [{"pair": pair, **x} for x in rest.ambiguous]
+        for i, (j, score, evidence) in sorted(rest.pairs.items()):
+            product = _product(f"EXTRA:{a}:{i}", unmatched[a][i], unmatched[b][j])
+            product["pairs"] = {
+                pair: _compared_pair(unmatched[a][i], unmatched[b][j], tolerances[pair],
+                                     match_score=score, evidence=evidence),
+                f"{REFERENCE}↔{a}": not_on_po(a),
+                f"{REFERENCE}↔{b}": not_on_po(b),
+            }
+            products.append(product)
+            used |= {(a, i), (b, j)}
+
+    for t, matching in matchings.items():
+        pair = f"{REFERENCE}↔{t}"
+        for k, line in enumerate(unmatched[t]):
+            if (t, k) in used:
+                continue
+            product = _product(f"EXTRA:{t}:{k}", line)
+            product["pairs"][pair] = not_on_po(t)
+            if matching.target_only[k] in exclusions.get(pair, ()):
+                product["pairs"][pair] = {"status": EXTRA, "detached": True,
+                                          "message": "detached by the operator"}
+            products.append(product)
+
+    for product in products:
+        product["status"] = EXTRA
+    return products, ambiguities
+
+
+def _summary(products, ambiguities, pairs):
+    """Number of products by status, for each pair of documents."""
+    summary = {}
+    for pair in pairs:
+        counts = dict.fromkeys(
+            (MATCH, MISMATCH, MISSING, EXTRA, AMBIGUOUS, NOT_COMPARABLE), 0)
+        for product in products:
+            if pair in product["pairs"]:
+                counts[product["pairs"][pair]["status"]] += 1
+        # The ambiguities PO <-> target are already counted through their product.
+        if not pair.startswith(REFERENCE):
+            counts[AMBIGUOUS] += sum(1 for a in ambiguities if a["pair"] == pair)
+        summary[pair] = counts
+    return summary
+
+
+def _impossible(message):
+    return {"status": "impossible", "message": message,
+            "header": [], "products": [], "summary": {}, "ambiguities": []}
+
+
+def compare_analysis(documents, gate=None, overrides=None):
+    """Compare the documents of one purchase.
+
+    documents  {type -> validated document (corrected_document)}
+    gate       semantic veto, optional (see semantic.py)
+    overrides  the operator's revisions (see overrides.py). They are constraints, not
+               results: the whole matching is replayed with them.
+
+    Returns a dictionary ready to be saved and to feed the report.
     """
-    resolutions = dict(resolutions or {})
-    presents = {t: d for t, d in documents.items() if d}
-    if REFERENCE not in presents:
-        return {"statut": "impossible",
-                "message": "aucun bon de commande : rien à quoi comparer",
-                "entete": [], "produits": [], "synthese": {}, "ambiguites": []}
+    documents = {t: d for t, d in documents.items() if d}
+    targets = [t for t in TARGETS if t in documents]
+    if REFERENCE not in documents:
+        return _impossible("no purchase order: nothing to compare with")
+    if not targets:
+        return _impossible("no delivery note and no invoice: nothing to compare")
 
-    cibles = [t for t in CIBLES if t in presents]
-    if not cibles:
-        return {"statut": "impossible",
-                "message": "ni bon de livraison ni facture : rien à comparer",
-                "entete": [], "produits": [], "synthese": {}, "ambiguites": []}
+    lines = {t: canonicalize(d, t) for t, d in documents.items()}
+    lines, resolutions, exclusions = prepare_overrides(lines, overrides)
 
-    lignes = {t: canonicalize(presents[t], t) for t in presents}
-    tolerances = {t: combined_tolerance(presents[REFERENCE], presents[t]) for t in cibles}
+    pairs = [f"{REFERENCE}↔{t}" for t in targets]
+    if len(targets) == 2:
+        pairs.append("↔".join(targets))
+    tolerances = {pair: combined_tolerance(*(documents[t] for t in pair.split("↔")))
+                  for pair in pairs}
 
-    # --- révisions de l'opérateur : contraintes, pas résultats ------------
-    # Les fusions réécrivent les listes cibles, les affectations deviennent
-    # des paires verrouillées, les détachements des exclusions. Le
-    # rapprochement est ensuite rejoué en entier sous ces contraintes.
-    exclusions = {}
-    if overrides:
-        lignes, res_operateur, exclusions = prepare_overrides(lignes, overrides)
-        for paire, mapping in res_operateur.items():
-            fusion = dict(resolutions.get(paire) or {})
-            fusion.update(mapping)
-            resolutions[paire] = fusion
+    matchings = {t: match(lines[REFERENCE], lines[t], gate,
+                          resolutions.get(f"{REFERENCE}↔{t}"),
+                          exclusions.get(f"{REFERENCE}↔{t}"))
+                 for t in targets}
 
-    # --- rapprochement de chaque cible sur le BC --------------------------
-    appariements, ambiguites = {}, []
-    for t in cibles:
-        appariements[t] = match(lignes[REFERENCE], lignes[t], gate,
-                                resolutions.get(f"{REFERENCE}↔{t}"),
-                                exclusions.get(f"{REFERENCE}↔{t}"))
-        for a in appariements[t].ambigus:
-            ambiguites.append({"paire": f"{REFERENCE}↔{t}", **a})
+    products = _po_products(lines, matchings, tolerances)
+    for product in products:
+        statuses = {p["status"] for p in product["pairs"].values()}
+        product["status"] = next(s for s in SEVERITY if s in statuses)
+    extra, extra_ambiguities = _extra_products(lines, matchings, tolerances, exclusions, gate)
+    products += extra
+    ambiguities = [{"pair": f"{REFERENCE}↔{t}", **a}
+                   for t, m in matchings.items() for a in m.ambiguous] + extra_ambiguities
 
-    # --- un produit par ligne du BC ---------------------------------------
-    produits = []
-    index_par_bc = {}
-    for i, ligne in enumerate(lignes[REFERENCE]):
-        p = _produit(f"BC:{i}")
-        p["reference"] = ligne.reference
-        p["designation"] = ligne.designation
-        p["lignes"][REFERENCE] = _describe(ligne)
-        index_par_bc[i] = p
-        produits.append(p)
-
-    for t in cibles:
-        appar = appariements[t]
-        for i, (j, score, preuves) in sorted(appar.paires.items()):
-            p = index_par_bc[i]
-            cible_ligne = lignes[t][j]
-            p["lignes"][t] = _describe(cible_ligne)
-            axes = compare_lines(lignes[REFERENCE][i], cible_ligne, tolerances[t])
-            p["paires"][f"{REFERENCE}↔{t}"] = {
-                "statut": _pair_status(axes),
-                "score_appariement": score,
-                "preuves": preuves,
-                "axes": axes,
-            }
-        for i in appar.ref_seuls:
-            index_par_bc[i]["paires"][f"{REFERENCE}↔{t}"] = {
-                "statut": MANQUANT,
-                "message": f"présent au {REFERENCE}, absent du {t}",
-            }
-        for a in appar.ambigus:
-            index_par_bc[a["reference_index"]]["paires"][f"{REFERENCE}↔{t}"] = {
-                "statut": AMBIGU,
-                "motif": a["motif"],
-                "candidats": a["candidats"],
-            }
-
-    # --- passe résiduelle : orphelines des cibles entre elles -------------
-    orphelines = {t: [lignes[t][j] for j in appariements[t].cible_seuls] for t in cibles}
-    residuel = {}
-    if len(cibles) == 2:
-        a, b = cibles
-        residuel = match(orphelines[a], orphelines[b], gate)
-
-    if residuel:
-        for amb in residuel.ambigus:
-            ambiguites.append({"paire": f"{cibles[0]}↔{cibles[1]}", **amb})
-
-    consommees = set()
-    if residuel:
-        a, b = cibles
-        for ia, (ib, score, preuves) in sorted(residuel.paires.items()):
-            la, lb = orphelines[a][ia], orphelines[b][ib]
-            p = _produit(f"HORS_BC:{a}:{ia}")
-            p["reference"] = la.reference
-            p["designation"] = la.designation
-            p["lignes"][a] = _describe(la)
-            p["lignes"][b] = _describe(lb)
-            axes = compare_lines(la, lb, combined_tolerance(presents[a], presents[b]))
-            p["paires"][f"{a}↔{b}"] = {
-                "statut": _pair_status(axes),
-                "score_appariement": score,
-                "preuves": preuves,
-                "axes": axes,
-            }
-            for t in (a, b):
-                p["paires"][f"{REFERENCE}↔{t}"] = {
-                    "statut": EN_TROP,
-                    "message": f"présent au {t}, absent du {REFERENCE}",
-                }
-            p["statut"] = EN_TROP
-            produits.append(p)
-            consommees.add((a, ia))
-            consommees.add((b, ib))
-
-    detachees = {t: {k for k, j in enumerate(appariements[t].cible_seuls)
-                     if j in exclusions.get(f"{REFERENCE}↔{t}", ())}
-                 for t in cibles}
-    for t in cibles:
-        for k, ligne in enumerate(orphelines[t]):
-            if (t, k) in consommees:
-                continue
-            p = _produit(f"HORS_BC:{t}:{k}")
-            p["reference"] = ligne.reference
-            p["designation"] = ligne.designation
-            p["lignes"][t] = _describe(ligne)
-            p["paires"][f"{REFERENCE}↔{t}"] = {
-                "statut": EN_TROP,
-                "message": ("détachée par l'opérateur"
-                            if k in detachees[t]
-                            else f"présent au {t}, absent du {REFERENCE}"),
-            }
-            p["statut"] = EN_TROP
-            produits.append(p)
-
-    # --- BL <-> Facture déduit par composition à travers le BC ------------
-    if len(cibles) == 2:
-        a, b = cibles
-        tol_ab = combined_tolerance(presents[a], presents[b])
-        for p in produits:
-            if a not in p["lignes"] or b not in p["lignes"] or not p["cle"].startswith("BC:"):
-                continue
-            i = int(p["cle"].split(":")[1])
-            ja = appariements[a].paires[i][0]
-            jb = appariements[b].paires[i][0]
-            axes = compare_lines(lignes[a][ja], lignes[b][jb], tol_ab)
-            p["paires"][f"{a}↔{b}"] = {
-                "statut": _pair_status(axes),
-                "deduit": f"les deux lignes pointent la même ligne du {REFERENCE}",
-                "axes": axes,
-            }
-
-    for p in produits:
-        if p["statut"] is None:
-            statuts = {v.get("statut") for v in p["paires"].values()}
-            if ECART in statuts:
-                p["statut"] = ECART
-            elif AMBIGU in statuts:
-                p["statut"] = AMBIGU
-            elif MANQUANT in statuts:
-                p["statut"] = MANQUANT
-            elif CONFORME in statuts:
-                p["statut"] = CONFORME
-            else:
-                p["statut"] = NON_COMPARABLE
-
-    paires = [f"{REFERENCE}↔{t}" for t in cibles]
-    if len(cibles) == 2:
-        paires.append(f"{cibles[0]}↔{cibles[1]}")
-
-    synthese = {}
-    for cle in paires:
-        gauche, droite = cle.split("↔")
-        synthese[cle] = _synthese(produits, gauche, droite)
-    # Les ambiguïtés BC↔cible sont déjà comptées via le statut des produits ;
-    # seules celles de la passe résiduelle s'ajoutent ici.
-    for a in ambiguites:
-        if a["paire"] in synthese and not a["paire"].startswith(REFERENCE):
-            synthese[a["paire"]][AMBIGU] += 1
-
-    global_ecarts = sum(1 for p in produits if p["statut"] in (ECART, MANQUANT, EN_TROP))
+    mismatches = sum(1 for p in products if p["status"] in (MISMATCH, MISSING, EXTRA))
     return {
-        "statut": "ok" if not global_ecarts and not ambiguites else "écarts",
+        "status": "mismatches" if mismatches or ambiguities else "ok",
         "revisions": overrides or None,
-        "document_reference": REFERENCE,
-        "documents": {t: {"numero": presents[t].get("numero"),
-                          "date": presents[t].get("date"),
-                          "lignes": len(lignes[t])} for t in presents},
-        "entete": check_identity(presents),
-        "paires": paires,
-        "synthese": synthese,
-        "ambiguites": ambiguites,
-        "produits": produits,
-        "totaux": {
-            "produits": len(produits),
-            "conformes": sum(1 for p in produits if p["statut"] == CONFORME),
-            "ecarts": global_ecarts,
-            "ambigus": len(ambiguites),
+        "reference_document": REFERENCE,
+        "documents": {t: {"number": d.get("number"), "date": d.get("date"),
+                          "lines": len(lines[t])} for t, d in documents.items()},
+        "header": check_identity(documents),
+        "pairs": pairs,
+        "summary": _summary(products, ambiguities, pairs),
+        "ambiguities": ambiguities,
+        "products": products,
+        "totals": {
+            "products": len(products),
+            "matches": sum(1 for p in products if p["status"] == MATCH),
+            "mismatches": mismatches,
+            "ambiguous": len(ambiguities),
         },
     }

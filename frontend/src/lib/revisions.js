@@ -1,55 +1,54 @@
-/* Révisions de l'opérateur — même format que l'ancienne interface et que
- * PATCH /api/analyses/{id}/revisions (voir docs/api.md) :
+/* Revisions of the operator, in the format of PATCH /api/analyses/{id}/revisions
+ * (docs/api.md):
  *
  *   {
- *     "corrections":    { "BL": { "3": { "quantite": "60" } } },
- *     "rapprochements": { "BC↔BL": { "affectations": { "0": [2, 4] }, "detachees": [5] } }
+ *     "corrections": { "DN": { "3": { "quantity": "60" } } },
+ *     "matches":     { "PO↔DN": { "assignments": { "0": [2, 4] }, "detached": [5] } }
  *   }
  *
- * Les index sont ceux des lignes d'origine (0, 1, 2…). Le corps envoyé est
- * l'état COMPLET : on part des révisions déjà enregistrées et on rejoue
- * par-dessus la liste des gestes en attente. Retirer un geste = le retirer de
- * la liste et rejouer. */
+ * The indexes are those of the original lines (0, 1, 2…). The body sent is the COMPLETE
+ * state: the revisions already saved, with the pending changes applied on top. Removing a
+ * change means removing it from the list and applying the rest again. */
 
 import { DOC, FIELD_LABEL, PAIR_OF } from './status.js';
 
 export function baseRevisions(analysis) {
   const r = analysis?.revisions ? structuredClone(analysis.revisions) : {};
   r.corrections = r.corrections || {};
-  r.rapprochements = r.rapprochements || {};
+  r.matches = r.matches || {};
   return r;
 }
 
 function spec(state, pair) {
-  const r = state.rapprochements;
+  const r = state.matches;
   r[pair] = r[pair] || {};
-  r[pair].affectations = r[pair].affectations || {};
-  r[pair].detachees = r[pair].detachees || [];
+  r[pair].assignments = r[pair].assignments || {};
+  r[pair].detached = r[pair].detached || [];
   return r[pair];
 }
 
-/* Une ligne réaffectée quitte ses affectations et détachements antérieurs. */
+/* A line assigned again leaves its earlier assignments. */
 function removeEverywhere(s, srcs) {
-  for (const [bc, list] of Object.entries(s.affectations)) {
-    s.affectations[bc] = list.filter((j) => !srcs.includes(j));
-    if (!s.affectations[bc].length) delete s.affectations[bc];
+  for (const [po, list] of Object.entries(s.assignments)) {
+    s.assignments[po] = list.filter((j) => !srcs.includes(j));
+    if (!s.assignments[po].length) delete s.assignments[po];
   }
-  s.detachees = s.detachees.filter((j) => !srcs.includes(j));
+  s.detached = s.detached.filter((j) => !srcs.includes(j));
 }
 
 function applyOp(state, op) {
   if (op.kind === 'assign') {
     const s = spec(state, PAIR_OF[op.doc]);
     removeEverywhere(s, op.srcs);
-    const key = String(op.bc);
-    const list = s.affectations[key] || [];
+    const key = String(op.po);
+    const list = s.assignments[key] || [];
     for (const j of op.srcs) if (!list.includes(j)) list.push(j);
-    s.affectations[key] = list.sort((a, b) => a - b);
+    s.assignments[key] = list.sort((a, b) => a - b);
   } else if (op.kind === 'detach') {
     const s = spec(state, PAIR_OF[op.doc]);
     removeEverywhere(s, op.srcs);
-    for (const j of op.srcs) if (!s.detachees.includes(j)) s.detachees.push(j);
-    s.detachees.sort((a, b) => a - b);
+    for (const j of op.srcs) if (!s.detached.includes(j)) s.detached.push(j);
+    s.detached.sort((a, b) => a - b);
   } else if (op.kind === 'correct') {
     const c = state.corrections;
     c[op.doc] = c[op.doc] || {};
@@ -58,9 +57,9 @@ function applyOp(state, op) {
 }
 
 function cleanup(state) {
-  for (const [pair, s] of Object.entries(state.rapprochements)) {
-    const empty = !Object.keys(s.affectations || {}).length && !(s.detachees || []).length;
-    if (empty) delete state.rapprochements[pair];
+  for (const [pair, s] of Object.entries(state.matches)) {
+    const empty = !Object.keys(s.assignments || {}).length && !(s.detached || []).length;
+    if (empty) delete state.matches[pair];
   }
   return state;
 }
@@ -71,7 +70,7 @@ export function replay(analysis, ops) {
   return cleanup(state);
 }
 
-/* Lignes touchées par les gestes en attente : "BL:3" etc. */
+/* Lines touched by the pending changes: "DN:3" and so on. */
 export function touchedLines(ops) {
   const out = new Set();
   for (const op of ops) {
@@ -83,20 +82,20 @@ export function touchedLines(ops) {
 
 export function describeOp(op) {
   const tag = DOC[op.doc]?.tag || op.doc;
-  const lines = (srcs) => srcs.map((j) => j + 1).join(', ');
+  const lines = (srcs) => `line${srcs.length > 1 ? 's' : ''} ${srcs.map((j) => j + 1).join(', ')}`;
   if (op.kind === 'assign') {
-    return `${tag} ligne${op.srcs.length > 1 ? 's' : ''} ${lines(op.srcs)} → affectée${op.srcs.length > 1 ? 's' : ''} à BC ligne ${op.bc + 1}`;
+    return `${tag} ${lines(op.srcs)} → assigned to PO line ${op.po + 1}`;
   }
   if (op.kind === 'detach') {
-    return `${tag} ligne${op.srcs.length > 1 ? 's' : ''} ${lines(op.srcs)} → détachée${op.srcs.length > 1 ? 's' : ''}`;
+    return `${tag} ${lines(op.srcs)} → detached`;
   }
   const fields = Object.entries(op.fields)
-    .map(([f, v]) => `${FIELD_LABEL[f] || f} = ${v === '' ? '(vide)' : v}`)
+    .map(([f, v]) => `${FIELD_LABEL[f] || f} = ${v === '' ? '(empty)' : v}`)
     .join(', ');
-  return `${tag} ligne ${op.origin + 1} corrigée : ${fields}`;
+  return `${tag} line ${op.origin + 1} corrected: ${fields}`;
 }
 
-/* Révisions déjà enregistrées, en phrases (piste d'audit). */
+/* Revisions already saved, in words (audit trail). */
 export function describeSaved(revisions) {
   const out = [];
   for (const [doc, byLine] of Object.entries(revisions?.corrections || {})) {
@@ -104,38 +103,38 @@ export function describeSaved(revisions) {
       out.push({ kind: 'correct', text: describeOp({ kind: 'correct', doc, origin: Number(origin), fields }) });
     }
   }
-  for (const [pair, s] of Object.entries(revisions?.rapprochements || {})) {
+  for (const [pair, s] of Object.entries(revisions?.matches || {})) {
     const doc = pair.split('↔')[1];
-    for (const [bc, srcs] of Object.entries(s?.affectations || {})) {
-      out.push({ kind: 'assign', text: describeOp({ kind: 'assign', doc, srcs, bc: Number(bc) }) });
+    for (const [po, srcs] of Object.entries(s?.assignments || {})) {
+      out.push({ kind: 'assign', text: describeOp({ kind: 'assign', doc, srcs, po: Number(po) }) });
     }
-    if ((s?.detachees || []).length) {
-      out.push({ kind: 'detach', text: describeOp({ kind: 'detach', doc, srcs: s.detachees }) });
+    if ((s?.detached || []).length) {
+      out.push({ kind: 'detach', text: describeOp({ kind: 'detach', doc, srcs: s.detached }) });
     }
   }
   return out;
 }
 
-/* Règles de saisie, identiques au contrôle serveur (422 sinon). */
+/* Input rules, the same as on the server (422 otherwise). */
 export const FIELD_RULES = {
-  quantite: { ok: /^\d+$/, msg: 'Quantité : nombre entier positif attendu' },
-  prixUnitaireHT: { ok: /^\d+([.,]\d+)?$/, msg: 'Prix unitaire : nombre positif attendu' },
-  montantHT: { ok: /^\d+([.,]\d+)?$/, msg: 'Montant : nombre positif attendu' },
-  tauxRemise: {
+  quantity: { ok: /^\d+$/, msg: 'Quantity: a positive whole number is expected' },
+  unitPrice: { ok: /^\d+([.,]\d+)?$/, msg: 'Unit price: a positive number is expected' },
+  amount: { ok: /^\d+([.,]\d+)?$/, msg: 'Amount: a positive number is expected' },
+  discountRate: {
     ok: /^\d+([.,]\d+)?$/,
-    msg: 'Remise : nombre entre 0 et 100 attendu',
+    msg: 'Discount: a number between 0 and 100 is expected',
     bound: (v) => parseFloat(v.replace(',', '.')) <= 100,
   },
 };
 
 export const EDITABLE_FIELDS = [
   'reference',
-  'designation',
-  'unite',
-  'quantite',
-  'prixUnitaireHT',
-  'tauxRemise',
-  'montantHT',
+  'description',
+  'unit',
+  'quantity',
+  'unitPrice',
+  'discountRate',
+  'amount',
 ];
 
 export function validateField(field, value) {

@@ -35,40 +35,40 @@ import { AppPreview, HeroVisual, ProblemVisual } from './Illustrations.jsx';
 import { useReveal } from './useReveal.js';
 
 const SECTIONS = [
-  { id: 'problematique', label: 'Problématique' },
+  { id: 'problem', label: 'Problem' },
   { id: 'solution', label: 'Solution' },
-  { id: 'fonctionnement', label: 'Fonctionnement' },
-  { id: 'resultats', label: 'Résultats' },
-  { id: 'fonctionnalites', label: 'Fonctionnalités' },
+  { id: 'how-it-works', label: 'How it works' },
+  { id: 'results', label: 'Results' },
+  { id: 'features', label: 'Features' },
 ];
 
 const FACTS = [
-  { value: '3', label: 'pièces rapprochées', sub: 'BC · BL · Facture' },
-  { value: '10', label: 'étapes de traitement', sub: 'de L0 à L9' },
-  { value: '2', label: 'étapes seulement', sub: 'font appel à l’IA' },
-  { value: '100 %', label: 'des calculs rejouables', sub: 'sans nouvel appel au modèle' },
+  { value: '3', label: 'documents matched', sub: 'order · delivery · invoice' },
+  { value: '10', label: 'processing stages', sub: 'from L0 to L9' },
+  { value: '2', label: 'stages only', sub: 'use the AI model' },
+  { value: '100%', label: 'of the checks can be replayed', sub: 'without calling the model again' },
 ];
 
 const PAINS = [
   {
     icon: Clock,
-    title: 'Un contrôle manuel, ligne à ligne',
-    text: 'Chaque commande, livraison et facture est relue et recoupée à la main : un travail lent et répétitif.',
+    title: 'Checked by hand, line by line',
+    text: 'Every order, delivery and invoice is read and compared by hand: slow, repetitive work.',
   },
   {
     icon: Shuffle,
-    title: 'Des formats qui ne s’accordent jamais',
-    text: 'Chaque fournisseur a sa mise en page et ses libellés : « supp », « supplier », « fournisseur »…',
+    title: 'Every supplier has its own format',
+    text: 'Layouts and labels change from one supplier to another: "supp", "supplier", "vendor"…',
   },
   {
     icon: ScanLine,
-    title: 'Des scans de mauvaise qualité',
-    text: 'Pages penchées, bruitées ou peu contrastées : la lecture elle-même devient incertaine.',
+    title: 'Poor scans',
+    text: 'Crooked, noisy or pale pages: even reading them becomes uncertain.',
   },
   {
     icon: ShieldAlert,
-    title: 'Un risque financier réel',
-    text: 'Payer une marchandise non livrée, accepter un prix majoré ou une quantité gonflée sans le voir.',
+    title: 'Money at risk',
+    text: 'Paying for goods never delivered, or for a higher price or quantity, without seeing it.',
   },
 ];
 
@@ -76,55 +76,55 @@ const PILLARS = [
   {
     n: '01',
     icon: Eye,
-    title: 'Lire',
-    text: 'Un modèle de vision (Vision-LLM) transforme chaque page en données structurées, quel que soit le format du fournisseur. Les scans sont redressés et nettoyés avant lecture.',
+    title: 'Read',
+    text: 'A vision model turns each page into structured data, whatever the format of the supplier. Scans are straightened and cleaned first.',
   },
   {
     n: '02',
     icon: Calculator,
-    title: 'Vérifier',
-    text: 'Un solveur arithmétique contrôle quantité × prix, remises, TVA et totaux de chaque document. Les tolérances sont déduites de la précision imprimée, jamais fixées à l’avance.',
+    title: 'Check',
+    text: 'A solver checks quantity × price, discounts, VAT and totals of each document. The tolerances come from the printed decimals, they are never fixed in advance.',
   },
   {
     n: '03',
     icon: GitCompareArrows,
-    title: 'Rapprocher',
-    text: 'Chaque ligne livrée et facturée est confrontée au bon de commande, par ordre de preuve : référence exacte, code retrouvé, puis similarité du texte.',
+    title: 'Match',
+    text: 'Each delivered or invoiced line is compared with the purchase order, strongest proof first: same reference, then a shared code, then similar text.',
   },
 ];
 
 const PIPELINE = [
-  { layers: 'L0 – L2', icon: FileStack, title: 'Lecture du PDF', text: 'Découpage, rendu des pages à 300 dpi, détection des scans, redressement et débruitage.', ai: false },
-  { layers: 'L3 – L4', icon: Brain, title: 'Identification', text: 'Chaque page est reconnue (BC, BL, facture), puis regroupée en documents. Le périmètre est vérifié.', ai: true },
-  { layers: 'L5', icon: Wand2, title: 'Extraction', text: 'En-têtes, lignes et totaux extraits en JSON selon un schéma strict. Toute valeur incertaine reste vide.', ai: true },
-  { layers: 'L6 – L7', icon: Calculator, title: 'Normalisation et validation', text: 'Montants en décimal exact, dates ISO, puis contrôle arithmétique complet et score de confiance.', ai: false },
-  { layers: 'L8', icon: GitCompareArrows, title: 'Rapprochement', text: 'Comparaison BC ↔ BL et BC ↔ Facture, produit par produit et champ par champ.', ai: false },
-  { layers: 'L9', icon: FileCheck2, title: 'Rapport et archivage', text: 'Rapport PDF détaillé et historique complet en base PostgreSQL.', ai: false },
+  { layers: 'L0 – L2', icon: FileStack, title: 'Reading the PDF', text: 'Pages split and rendered at 300 dpi; scans detected, straightened and cleaned.', ai: false },
+  { layers: 'L3 – L4', icon: Brain, title: 'Identifying the pages', text: 'Each page is recognised as an order, a delivery note or an invoice, then grouped into documents.', ai: true },
+  { layers: 'L5', icon: Wand2, title: 'Extracting the data', text: 'Headers, lines and totals as JSON, with a strict schema. An uncertain value stays empty.', ai: true },
+  { layers: 'L6 – L7', icon: Calculator, title: 'Checking the amounts', text: 'Exact decimal numbers, then a full arithmetic check and a confidence score.', ai: false },
+  { layers: 'L8', icon: GitCompareArrows, title: 'Matching', text: 'Order against delivery note and invoice, product by product and field by field.', ai: false },
+  { layers: 'L9', icon: FileCheck2, title: 'Report and history', text: 'A detailed PDF report, and the whole history in PostgreSQL.', ai: false },
 ];
 
 const OUTCOMES = [
-  { tone: 'ok', label: 'Conforme', text: 'Quantités, prix et montants concordent entre les pièces.' },
-  { tone: 'err', label: 'Écart de quantité', text: 'Sous-livraison ou sur-livraison, avec la différence exacte.' },
-  { tone: 'err', label: 'Écart de prix', text: 'Prix unitaire ou remise facturés différents de la commande.' },
-  { tone: 'err', label: 'Manquant', text: 'Commandé, mais ni livré ni facturé.' },
-  { tone: 'err', label: 'En trop', text: 'Livré ou facturé sans avoir été commandé.' },
-  { tone: 'warn', label: 'À trancher', text: 'Plusieurs lignes possibles : le système refuse de deviner.' },
+  { tone: 'ok', label: 'Match', text: 'Quantities, prices and amounts agree.' },
+  { tone: 'err', label: 'Quantity mismatch', text: 'Delivered less or more than ordered, with the exact difference.' },
+  { tone: 'err', label: 'Price mismatch', text: 'Unit price or discount different from the order.' },
+  { tone: 'err', label: 'Missing', text: 'Ordered, but not delivered or not invoiced.' },
+  { tone: 'err', label: 'Extra', text: 'Delivered or invoiced, but never ordered.' },
+  { tone: 'warn', label: 'To settle', text: 'Several lines are possible: you decide, the application does not guess.' },
 ];
 
 const FEATURES = [
-  { icon: Layers, title: 'Indépendant du format', text: 'Les champs sont reconnus par leur rôle dans le document, pas par leur libellé.' },
-  { icon: ScanLine, title: 'Traitement des scans', text: 'Redressement, débruitage et amélioration du contraste avec OpenCV.' },
-  { icon: Ruler, title: 'Tolérances intelligentes', text: 'Déduites des décimales imprimées : le millime pour le dinar tunisien.' },
-  { icon: Fingerprint, title: 'Appariement par preuves', text: 'La rareté d’un code fait sa force ; une égalité n’est jamais tranchée au hasard.' },
-  { icon: UserCheck, title: 'Humain dans la boucle', text: 'Corriger une valeur, choisir un candidat, réaffecter ou détacher une ligne.' },
-  { icon: FileText, title: 'Rapport et historique', text: 'Rapport PDF par analyse, tableau de bord et historique complet.' },
+  { icon: Layers, title: 'Any supplier format', text: 'A field is recognised by its role in the document, not by its label.' },
+  { icon: ScanLine, title: 'Scanned documents', text: 'Straightening, noise removal and better contrast with OpenCV.' },
+  { icon: Ruler, title: 'Tolerances from the document', text: 'They follow the printed decimals: three for the Tunisian dinar.' },
+  { icon: Fingerprint, title: 'Matching with evidence', text: 'A rare code is a strong proof; a tie is never settled at random.' },
+  { icon: UserCheck, title: 'Human review', text: 'Correct a value, choose a candidate, move or detach a line.' },
+  { icon: FileText, title: 'Report and history', text: 'A PDF report for each analysis, a dashboard and the whole history.' },
 ];
 
 const PRINCIPLES = [
-  { icon: RefreshCcw, title: 'Rejouable', text: 'Seule l’extraction coûte un appel au modèle. Tout le reste se rejoue à l’identique, gratuitement.' },
-  { icon: Scale, title: 'Le BC fait référence', text: 'Tout est comparé à la commande, jamais BL contre facture : aucune contradiction possible.' },
-  { icon: Hand, title: 'Ne jamais deviner', text: 'Une valeur illisible reste vide ; une ambiguïté est signalée, pas tranchée.' },
-  { icon: BadgeCheck, title: 'Révisions auditables', text: 'Chaque décision humaine est une contrainte rejouée et archivée.' },
+  { icon: RefreshCcw, title: 'Replayable', text: 'Only the reading calls the model. Everything else can be replayed for free, with the same result.' },
+  { icon: Scale, title: 'The order is the reference', text: 'Delivery note and invoice are both matched with the order, so they cannot contradict each other.' },
+  { icon: Hand, title: 'No guessing', text: 'An unreadable value stays empty; an ambiguity is reported, not settled.' },
+  { icon: BadgeCheck, title: 'Revisions kept', text: 'Every human decision is replayed and saved with the analysis.' },
 ];
 
 const STACK = ['Python', 'FastAPI', 'PostgreSQL', 'SQLAlchemy', 'Gemini Vision', 'OpenCV', 'PyMuPDF', 'WeasyPrint', 'React', 'Vite', 'Docker'];
@@ -144,7 +144,7 @@ export default function LandingPage() {
   }, []);
 
   const authed = status === 'authenticated';
-  const enter = () => navigate(authed ? '/app' : '/connexion');
+  const enter = () => navigate(authed ? '/app' : '/login');
   const goto = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
 
   return (
@@ -165,45 +165,45 @@ export default function LandingPage() {
           <div className="lnav-actions">
             {authed ? (
               <button className="lnav-login" onClick={logout} title={user?.email}>
-                Se déconnecter
+                Log out
               </button>
             ) : (
-              <Link to="/connexion" className="lnav-login">
-                Se connecter
+              <Link to="/login" className="lnav-login">
+                Log in
               </Link>
             )}
             <button className="lbtn lbtn-primary lbtn-sm" onClick={enter}>
-              {authed ? 'Mon espace' : 'Accéder à l’application'}
+              {authed ? 'My workspace' : 'Open the application'}
               <ArrowRight size={15} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* ----------------------------------------------------------- héros */}
+      {/* ----------------------------------------------------------- hero */}
       <section className="hero">
         <div className="hero-grid-bg" />
         <div className="hero-inner">
           <div className="hero-copy">
             <span className="pill pill-dark reveal">
-              <Sparkles size={14} /> Document AI · Contrôle des achats
+              <Sparkles size={14} /> Document AI · Purchase control
             </span>
             <h1 className="hero-title reveal">
               Concordance
-              <span>Commandé, livré, facturé&nbsp;: enfin d’accord.</span>
+              <span>Ordered, delivered, invoiced: finally in agreement.</span>
             </h1>
             <p className="hero-lead reveal">
-              Concordance lit vos bons de commande, bons de livraison et factures, vérifie leurs
-              calculs et les rapproche ligne par ligne, puis vous montre précisément
-              <b> ce qui ne concorde pas</b>.
+              Concordance reads your purchase orders, delivery notes and invoices, checks
+              their amounts and matches them line by line, then shows you exactly <b>what
+              does not agree</b>.
             </p>
             <div className="hero-ctas reveal">
               <button className="lbtn lbtn-primary" onClick={enter}>
-                {authed ? 'Ouvrir mon espace' : 'Commencer une analyse'}
+                {authed ? 'Open my workspace' : 'Start an analysis'}
                 <ArrowRight size={17} />
               </button>
-              <button className="lbtn lbtn-glass" onClick={() => goto('problematique')}>
-                Découvrir le projet
+              <button className="lbtn lbtn-glass" onClick={() => goto('problem')}>
+                See how it works
                 <ArrowDown size={17} />
               </button>
             </div>
@@ -224,24 +224,24 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ---------------------------------------------------- problématique */}
-      <section id="problematique" className="lsection">
+      {/* ---------------------------------------------------- problem */}
+      <section id="problem" className="lsection">
         <div className="lsection-inner split">
           <div>
-            <span className="section-kicker reveal">01 · Problématique</span>
+            <span className="section-kicker reveal">01 · Problem</span>
             <h2 className="section-title reveal">
-              Un contrôle indispensable, <em>mais fait à la main.</em>
+              A necessary check, <em>still done by hand.</em>
             </h2>
             <p className="section-lead reveal">
-              Avant de payer un fournisseur, il faut s’assurer que la facture correspond à ce qui a
-              été commandé et réellement livré. Ce rapprochement est souvent fait manuellement,
-              document par document.
+              Before paying a supplier, a company checks that the invoice matches what was
+              ordered and really delivered. This is often done by hand, document by
+              document.
             </p>
             <blockquote className="question reveal">
               <span className="question-mark">?</span>
-              Comment automatiser de façon fiable le rapprochement entre commandes, livraisons et
-              factures, malgré des documents hétérogènes et souvent scannés, tout en laissant
-              l’humain maître des cas ambigus&nbsp;?
+              How can orders, deliveries and invoices be matched automatically and reliably,
+              when every document looks different and many are scanned, while a person still
+              decides the unclear cases?
             </blockquote>
           </div>
           <div className="reveal reveal-delay">
@@ -270,11 +270,11 @@ export default function LandingPage() {
           <div className="section-head">
             <span className="section-kicker reveal">02 · Solution</span>
             <h2 className="section-title reveal">
-              Trois gestes, <em>un seul dépôt de PDF.</em>
+              Three steps, <em>one PDF to upload.</em>
             </h2>
             <p className="section-lead reveal">
-              L’opérateur dépose un PDF regroupant les pièces d’un même achat. Concordance fait le
-              reste, et ne lui soumet que ce qui mérite son attention.
+              You upload one PDF with the documents of a purchase. Concordance does the rest
+              and shows you only what needs your attention.
             </p>
           </div>
           <div className="pillars">
@@ -294,27 +294,27 @@ export default function LandingPage() {
           <div className="callout reveal">
             <UserCheck size={22} />
             <div>
-              <strong>L’humain garde le dernier mot.</strong>
+              <strong>You have the last word.</strong>
               <span>
-                Quand le système hésite, il le dit. L’opérateur tranche, corrige ou réaffecte, et
-                toute la chaîne est rejouée sous ses décisions.
+                When the application is not sure, it says so. You choose, correct or move a
+                line, and everything is calculated again with your decisions.
               </span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ---------------------------------------------------- fonctionnement */}
-      <section id="fonctionnement" className="lsection lsection-dark">
+      {/* ---------------------------------------------------- how it works */}
+      <section id="how-it-works" className="lsection lsection-dark">
         <div className="lsection-inner">
           <div className="section-head">
-            <span className="section-kicker section-kicker-light reveal">03 · Fonctionnement</span>
+            <span className="section-kicker section-kicker-light reveal">03 · How it works</span>
             <h2 className="section-title reveal">
-              Un pipeline en dix couches, <em>l’IA là où elle est utile.</em>
+              Ten stages, <em>with AI only where it helps.</em>
             </h2>
             <p className="section-lead reveal">
-              Seules l’identification et l’extraction font appel au modèle. Tout ce qui suit est
-              déterministe : mêmes documents, mêmes décisions, même verdict.
+              Only the identification and the extraction call the model. Everything after
+              them is plain calculation: same documents and same decisions, same result.
             </p>
           </div>
           <ol className="pipeline">
@@ -331,11 +331,10 @@ export default function LandingPage() {
                 <span className={`pipe-tag ${s.ai ? 'pipe-tag-ai' : ''}`}>
                   {s.ai ? (
                     <>
-                      <Cpu size={12} /> Vision-LLM
-                    </>
+                      <Cpu size={12} /> Vision model </>
                   ) : (
                     <>
-                      <Database size={12} /> Déterministe
+                      <Database size={12} /> Calculation
                     </>
                   )}
                 </span>
@@ -345,17 +344,17 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* --------------------------------------------------------- résultats */}
-      <section id="resultats" className="lsection">
+      {/* --------------------------------------------------------- results */}
+      <section id="results" className="lsection">
         <div className="lsection-inner">
           <div className="section-head">
-            <span className="section-kicker reveal">04 · Résultats</span>
+            <span className="section-kicker reveal">04 · Results</span>
             <h2 className="section-title reveal">
-              Un verdict clair <em>pour chaque produit.</em>
+              A clear answer <em>for every product.</em>
             </h2>
             <p className="section-lead reveal">
-              Chaque ligne du bon de commande reçoit un statut explicite, avec l’écart chiffré et les
-              preuves de l’appariement.
+              Every line of the purchase order gets a status, with the exact gap and the
+              reason of the match.
             </p>
           </div>
           <div className="outcomes">
@@ -373,19 +372,19 @@ export default function LandingPage() {
           <div className="preview-wrap reveal">
             <AppPreview />
             <div className="preview-caption">
-              <ListChecks size={16} /> Aperçu de l’écran de résultats (données d’exemple)
+              <ListChecks size={16} /> The results screen (invented data)
             </div>
           </div>
         </div>
       </section>
 
-      {/* ---------------------------------------------------- fonctionnalités */}
-      <section id="fonctionnalites" className="lsection lsection-tint">
+      {/* ---------------------------------------------------- features */}
+      <section id="features" className="lsection lsection-tint">
         <div className="lsection-inner">
           <div className="section-head">
-            <span className="section-kicker reveal">05 · Fonctionnalités</span>
+            <span className="section-kicker reveal">05 · Features</span>
             <h2 className="section-title reveal">
-              Pensé pour la réalité <em>des documents fournisseurs.</em>
+              Made for <em>real supplier documents.</em>
             </h2>
           </div>
           <div className="features">
@@ -429,11 +428,11 @@ export default function LandingPage() {
           <div className="cta reveal">
             <div className="cta-glow" />
             <div>
-              <h2>Prêt à contrôler votre premier dossier&nbsp;?</h2>
-              <p>Déposez un PDF : le résultat est prêt en quelques minutes.</p>
+              <h2>Ready to check your first purchase?</h2>
+              <p>Upload a PDF: the result is ready in a few minutes.</p>
             </div>
             <button className="lbtn lbtn-accent" onClick={enter}>
-              {authed ? 'Ouvrir mon espace' : 'Se connecter'}
+              {authed ? 'Open my workspace' : 'Log in'}
               <ArrowRight size={17} />
             </button>
           </div>
@@ -443,8 +442,8 @@ export default function LandingPage() {
       <footer className="lfoot">
         <div className="lfoot-inner">
           <Logo size={30} />
-          <span>Rapprochement automatique des bons de commande, bons de livraison et factures.</span>
-          <span className="lfoot-right">Projet d’ingénierie · v1.0</span>
+          <span>Automatic matching of purchase orders, delivery notes and invoices.</span>
+          <span className="lfoot-right">v1.1</span>
         </div>
       </footer>
     </div>

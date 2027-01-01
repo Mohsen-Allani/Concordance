@@ -1,15 +1,12 @@
-"""Rapport PDF (BF10) — composition HTML/CSS rendue par WeasyPrint.
+"""PDF report: HTML and CSS rendered by WeasyPrint.
 
-Le rapport est une projection de comparison.json et summary.json : il ne
-recalcule rien. Toute divergence entre le rapport et les JSON serait un bug de
-présentation, jamais une différence de fond — les deux artefacts restent donc
-mutuellement vérifiables.
+The report shows comparison.json and summary.json and calculates nothing new: a
+difference between the report and these files would be a display bug.
 
-Le gabarit reçoit un contexte déjà mis en forme (build_context) : le HTML ne
-contient aucune logique métier, seulement de l'affichage.
+The template receives a context already formatted (build_context), so the HTML holds no
+business logic.
 """
 
-import json
 import os
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -21,106 +18,47 @@ from concordance import config
 
 _TEMPLATES = Path(__file__).parent / "templates"
 
-# Libellés d'affichage. Les clés internes (statuts, champs) restent la seule
-# vérité ; le rapport ne fait que les traduire.
-_STATUTS = {
-    "conforme": ("Conforme", "ok"),
-    "écart": ("Écart", "err"),
-    "manquant": ("Manquant", "err"),
-    "en_trop": ("En trop", "err"),
-    "ambigu": ("À réviser", "warn"),
-    "non_comparable": ("Non comparé", "mut"),
+# Displayed labels and CSS class of the internal values.
+_STATUSES = {
+    "match": ("Match", "ok"),
+    "mismatch": ("Mismatch", "err"),
+    "missing": ("Missing", "err"),
+    "extra": ("Extra", "err"),
+    "ambiguous": ("To review", "warn"),
+    "not_comparable": ("Not compared", "mut"),
 }
-_VERDICTS_L7 = {"ok": "Validée", "corrected": "Corrigée", "review": "À réviser"}
-_CHAMPS = {
-    "quantite": "Quantité",
-    "prixUnitaireHT": "Prix unitaire HT",
-    "tauxRemise": "Remise (%)",
-    "montantHT": "Montant HT",
+_VERDICTS = {"ok": "Valid", "corrected": "Corrected", "review": "To review"}
+_FIELDS = {
+    "quantity": "Quantity",
+    "unitPrice": "Unit price",
+    "discountRate": "Discount (%)",
+    "amount": "Amount",
 }
-_NATURES = {"SOUS_LIVRAISON": "sous-livraison", "SUR_LIVRAISON": "sur-livraison"}
-_CHECKS = {"ok": ("Conforme", "ok"), "warning": ("Avertissement", "warn")}
+_NATURES = {"UNDER_DELIVERY": "under-delivery", "OVER_DELIVERY": "over-delivery"}
+_CHECKS = {"ok": ("OK", "ok"), "warning": ("Warning", "warn")}
+_ABSENCES = {"DN": "Not delivered", "Invoice": "Not invoiced"}
+_DOCUMENT_ORDER = ("PO", "DN", "Invoice")
+
+_TOTALS = (
+    ("subtotal", "Subtotal", "money"),
+    ("totalDiscount", "Discount", "money"),
+    ("netSubtotal", "Net subtotal", "money"),
+    ("vatRate", "VAT rate (%)", "rate"),
+    ("vatAmount", "VAT", "money"),
+    ("stampDuty", "Stamp duty", "money"),
+    ("totalInclTax", "Total incl. tax", "money"),
+    ("amountDue", "Amount due", "money"),
+)
 
 
-def _statut(cle):
-    label, css = _STATUTS.get(cle, (cle or "—", "mut"))
-    return {"cle": cle, "label": label, "css": css}
+# ------------------------------------------------------------------ formatting
+
+def _status(key):
+    label, css = _STATUSES[key]
+    return {"key": key, "label": label, "css": css}
 
 
-def _verdict_global(comparison):
-    if comparison.get("statut") == "impossible":
-        return {"label": "Comparaison impossible", "css": "err",
-                "detail": comparison.get("message", "")}
-    t = comparison["totaux"]
-    if t["ambigus"]:
-        n = t["ambigus"]
-        return {"label": "Révision requise", "css": "warn",
-                "detail": f"{n} appariement{'s' if n > 1 else ''} à trancher"}
-    if t["ecarts"]:
-        n = t["ecarts"]
-        return {"label": "Écarts détectés", "css": "err",
-                "detail": f"{n} écart{'s' if n > 1 else ''} sur {t['produits']} produits"}
-    return {"label": "Conforme", "css": "ok",
-            "detail": f"{t['produits']} produits · aucun écart"}
-
-
-def _fmt_qte(v):
-    """Quantité sans décimales inutiles : « 4.000 » -> « 4 » (contrat commun
-    avec l'interface web)."""
-    if v is None:
-        return None
-    s = str(v)
-    if "." in s:
-        s = s.rstrip("0").rstrip(".")
-    return s.replace(".", ",")
-
-
-def _fmt_montant(v):
-    """Montant à 3 décimales fixes, virgule décimale (convention TND)."""
-    if v is None:
-        return None
-    try:
-        return f"{Decimal(str(v)):.3f}".replace(".", ",")
-    except InvalidOperation:
-        return str(v)
-
-
-def _fmt_taux(v):
-    """Taux nu, sans zéros inutiles (contrat commun avec l'interface web)."""
-    return _fmt_qte(v)
-
-
-def _cellule(ligne):
-    """Ligne d'un document dans le registre : mêmes colonnes que le site."""
-    if not ligne:
-        return None
-    return {"reference": ligne.get("reference") or "—",
-            "designation": ligne.get("designation") or "—",
-            "qte": _fmt_qte(ligne.get("quantite")),
-            "unite": ligne.get("unite"),
-            "pu": _fmt_montant(ligne.get("prixUnitaireHT")),
-            "remise": _fmt_taux(ligne.get("tauxRemise")),
-            "montant": _fmt_montant(ligne.get("montantHT")),
-            "fusionnee": bool(ligne.get("fusionnee"))}
-
-
-# ---------- synthèse des montants (miroir de la vue web) --------------------
-
-_TOTAUX_CHAMPS = [
-    ("totalHT",      "Total HT",      "money"),
-    ("remiseTotale", "Remise totale", "money"),
-    ("netHT",        "Net HT",        "money"),
-    ("tauxTVA",      "Taux TVA (%)",  "rate"),
-    ("montantTVA",   "Montant TVA",   "money"),
-    ("timbreFiscal", "Timbre fiscal", "money"),
-    ("totalTTC",     "Total TTC",     "money"),
-    ("netAPayer",    "Net à payer",   "money"),
-]
-
-_ORDRE_DOCS = {"BC": 0, "BL": 1, "Facture": 2}
-
-
-def _dec(v):
+def _decimal(v):
     if v is None or str(v).strip() == "":
         return None
     try:
@@ -129,340 +67,295 @@ def _dec(v):
         return None
 
 
-def _infos_documents(summary):
-    """{type: {"totaux": …, "devise": …}} lu depuis summary. Les résumés
-    antérieurs à ce champ sont complétés depuis le fichier de validation du
-    document (repli), afin qu'un simple replay du rapport suffise."""
-    infos = {}
-    for d in summary.get("documents", []):
-        tot, dev = d.get("totaux"), d.get("devise")
-        if tot is None and d.get("document"):
-            chemin = str(d["document"])
-            if chemin.endswith(".json"):
-                vp = config.ROOT / (chemin[:-len(".json")] + "_validation.json")
-                try:
-                    corrected = json.loads(vp.read_text(encoding="utf-8")) \
-                        .get("corrected_document") or {}
-                    tot = corrected.get("totaux")
-                    dev = dev or corrected.get("devise")
-                except (OSError, ValueError):
-                    pass
-        infos[d.get("type")] = {"totaux": tot or {}, "devise": dev}
-    return infos
-
-
-def _check_total(kind, valeurs):
-    """Contrôle croisé d'un champ de totaux. BC en référence quand il porte le
-    champ ; tolérance dérivée de la précision d'affichage la plus grossière,
-    plancher relatif 0,05 % sur les montants — mêmes règles que la vue web."""
-    presentes = [(t, _dec(v)) for t, v in valeurs if _dec(v) is not None]
-    if len(presentes) < 2:
-        return {"label": "Non comparé", "css": "mut"}
-    ref = next(((t, v) for t, v in presentes if t == "BC"), presentes[0])
-    exp = min(-v.as_tuple().exponent if v.as_tuple().exponent < 0 else 0
-              for _, v in presentes)
-    quantum = Decimal(1).scaleb(-exp)
-    tol = quantum if kind == "rate" else max(quantum,
-                                             abs(ref[1]) * Decimal("0.0005"))
-    worst = Decimal(0)
-    for t, v in presentes:
-        if (t, v) == ref:
-            continue
-        delta = v - ref[1]
-        if abs(delta) > tol and abs(delta) > abs(worst):
-            worst = delta
-    if worst == 0:
-        return {"label": "Conforme", "css": "ok"}
-    signe = "+" if worst > 0 else "−"
-    abs_ = _fmt_taux(abs(worst)) if kind == "rate" else _fmt_montant(abs(worst))
-    return {"label": f"Écart {signe}{abs_}", "css": "err"}
-
-
-def _montants(summary, comparison):
-    """Section « Synthèse des montants » : un champ par ligne, un document par
-    colonne, contrôle croisé en dernière colonne."""
-    infos = _infos_documents(summary)
-    types = sorted(comparison.get("documents", {}),
-                   key=lambda t: _ORDRE_DOCS.get(t, 3))
-    docs = []
-    for t in types:
-        meta = comparison["documents"].get(t, {})
-        docs.append({"type": t, "numero": meta.get("numero") or "—",
-                     "date": meta.get("date") or "—",
-                     "lignes": meta.get("lignes"),
-                     "totaux": infos.get(t, {}).get("totaux") or {}})
-    lignes = []
-    for cle, label, kind in _TOTAUX_CHAMPS:
-        if not any(d["totaux"].get(cle) is not None for d in docs):
-            continue
-        cellules = []
-        for d in docs:
-            v = d["totaux"].get(cle)
-            cellules.append(None if v is None else
-                            (_fmt_taux(v) if kind == "rate" else _fmt_montant(v)))
-        lignes.append({"label": label, "cellules": cellules,
-                       "resultat": _check_total(
-                           kind, [(d["type"], d["totaux"].get(cle)) for d in docs])})
-    devise = next((i.get("devise") for i in infos.values() if i.get("devise")),
-                  None)
-    return {"docs": docs, "lignes": lignes, "devise": devise} if lignes else None
-
-
-def _ecart_net(comparison):
-    """Écart net facturé / commandé sur les lignes rapprochées (pied de la
-    synthèse) : somme des écarts signés de montant HT sur BC↔Facture, plus le
-    montant BC des produits non facturés — même calcul que la vue web."""
-    if "Facture" not in comparison.get("documents", {}):
+def _number(v):
+    """Quantity or rate without useless decimals: 4.000 -> 4."""
+    if v is None:
         return None
-    delta, non_facture = Decimal(0), Decimal(0)
-    for p in comparison.get("produits", []):
-        paire = (p.get("paires") or {}).get("BC↔Facture")
-        if not paire:
+    s = str(v)
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def _money(v):
+    """Amount with three decimals, as used for the Tunisian dinar."""
+    d = _decimal(v)
+    return None if d is None else f"{d:.3f}"
+
+
+def _signed(v, fmt=_money):
+    return ("+" if v > 0 else "−") + fmt(abs(v))
+
+
+def _pair_label(pair):
+    return pair.replace("↔", " ↔ ")
+
+
+def _line(line):
+    """One line of a document, as shown in the tables."""
+    if not line:
+        return None
+    return {"reference": line.get("reference") or "—",
+            "description": line.get("description") or "—",
+            "quantity": _number(line.get("quantity")),
+            "unit": line.get("unit"),
+            "price": _money(line.get("unitPrice")),
+            "discount": _number(line.get("discountRate")),
+            "amount": _money(line.get("amount")),
+            "merged": bool(line.get("merged"))}
+
+
+# -------------------------------------------------------------------- sections
+
+def _verdict(comparison):
+    if comparison["status"] == "impossible":
+        return {"label": "Comparison impossible", "css": "err",
+                "detail": comparison["message"]}
+    totals = comparison["totals"]
+    if n := totals["ambiguous"]:
+        return {"label": "Review needed", "css": "warn",
+                "detail": f"{n} match{'es' if n > 1 else ''} to settle"}
+    if n := totals["mismatches"]:
+        return {"label": "Mismatches found", "css": "err",
+                "detail": f"{n} of {totals['products']} products"}
+    return {"label": "All matching", "css": "ok",
+            "detail": f"{totals['products']} products, no mismatch"}
+
+
+def _documents(summary, comparison, types):
+    validated = {d["type"]: d for d in summary.get("documents", [])}
+    documents = []
+    for t in types:
+        meta, doc = comparison["documents"][t], validated.get(t, {})
+        documents.append({
+            "type": t,
+            "number": meta.get("number") or "—",
+            "date": meta.get("date") or "—",
+            "lines": meta["lines"],
+            "verdict": _VERDICTS.get(doc.get("verdict"), "—"),
+            "confidence": doc.get("confidence"),
+            "totals": doc.get("totals") or {},
+            "currency": doc.get("currency"),
+        })
+    return documents
+
+
+def _check_total(kind, values):
+    """Cross-check of one field of the totals. The PO is the reference when it has the
+    field. The tolerance comes from the coarsest printed precision, with a floor of
+    0.05% on amounts (same rules as the web page)."""
+    present = [(t, _decimal(v)) for t, v in values if _decimal(v) is not None]
+    if len(present) < 2:
+        return {"label": "Not compared", "css": "mut"}
+    reference = next((v for t, v in present if t == "PO"), present[0][1])
+    places = min(max(0, -v.as_tuple().exponent) for _, v in present)
+    tolerance = Decimal(1).scaleb(-places)
+    if kind == "money":
+        tolerance = max(tolerance, abs(reference) * Decimal("0.0005"))
+    worst = max((v - reference for _, v in present), key=abs)
+    if abs(worst) <= tolerance:
+        return {"label": "Match", "css": "ok"}
+    return {"label": _signed(worst, _number if kind == "rate" else _money), "css": "err"}
+
+
+def _amounts(documents):
+    """Amounts section: one row per field, one column per document, cross-check last."""
+    rows = []
+    for key, label, kind in _TOTALS:
+        values = [(d["type"], d["totals"].get(key)) for d in documents]
+        if all(v is None for _, v in values):
             continue
-        if paire.get("statut") == "manquant":
-            m = _dec((p["lignes"].get("BC") or {}).get("montantHT"))
-            if m is not None:
-                non_facture += m
-        for ax in paire.get("axes") or []:
-            if ax.get("champ") == "montantHT" and ax.get("statut") == "écart":
-                e = _dec(ax.get("ecart_signe"))
-                if e is not None:
-                    delta += e
-    bits = []
+        fmt = _number if kind == "rate" else _money
+        rows.append({"label": label, "cells": [fmt(v) for _, v in values],
+                     "result": _check_total(kind, values)})
+    return rows
+
+
+def _net_gap(comparison):
+    """Net gap between invoiced and ordered on the matched lines: sum of the signed
+    amount gaps PO↔Invoice, and the PO amount of the products not invoiced (same
+    calculation as the web page)."""
+    if "Invoice" not in comparison["documents"]:
+        return None
+    delta, not_invoiced = Decimal(0), Decimal(0)
+    for p in comparison["products"]:
+        pair = p["pairs"].get("PO↔Invoice")
+        if not pair:
+            continue
+        if pair["status"] == "missing":
+            not_invoiced += _decimal(p["lines"]["PO"]["amount"]) or 0
+        for axis in pair.get("axes") or []:
+            if axis["field"] == "amount" and axis["status"] == "mismatch":
+                delta += _decimal(axis["signed_gap"])
+    notes = []
     if delta:
-        bits.append("surfacturation" if delta > 0 else "sous-facturation")
-    if non_facture:
-        bits.append(f"{_fmt_montant(non_facture)} non facturé")
-    return {"delta": (("+" if delta > 0 else "−") + _fmt_montant(abs(delta)))
-                     if delta else None,
+        notes.append("over-invoiced" if delta > 0 else "under-invoiced")
+    if not_invoiced:
+        notes.append(f"{_money(not_invoiced)} not invoiced")
+    return {"delta": _signed(delta) if delta else None,
             "css": "err" if delta else "mut",
-            "mention": " · ".join(bits)}
+            "note": " · ".join(notes)}
 
 
 def _axes(axes):
+    return [{
+        "field": _FIELDS[a["field"]],
+        "reference": a["reference_value"],
+        "compared": a["compared_value"],
+        "gap": a.get("signed_gap"),
+        "tolerance": a["tolerance"],
+        "status": _status(a["status"]),
+        "note": _NATURES.get(a.get("nature"), a["reason"]),
+    } for a in axes]
+
+
+def _products(comparison, types):
+    """One block per product, one row per document."""
+    products = []
+    for num, p in enumerate(comparison["products"], start=1):
+        absences = {}
+        for t in types:
+            status = p["pairs"].get(f"PO↔{t}", {}).get("status")
+            if p["lines"].get(t):
+                continue
+            if status == "missing":
+                absences[t] = _ABSENCES[t]
+            elif status == "ambiguous":
+                absences[t] = "To settle"
+        products.append({
+            "num": num,
+            "lines": {t: _line(p["lines"].get(t)) for t in types},
+            "absences": absences,
+            "pairs": [(_pair_label(pair), _status(p["pairs"][pair]["status"]))
+                      for pair in comparison["pairs"] if pair in p["pairs"]],
+            "status": _status(p["status"]),
+        })
+    return products
+
+
+def _mismatches(comparison):
+    """Detail of the pairs with a mismatch. The axes that match are shown too: the gap
+    is read in its context."""
+    return [{
+        "num": num,
+        "reference": p["reference"] or "—",
+        "description": p["description"] or "—",
+        "blocks": [{"pair": _pair_label(pair),
+                    "axes": _axes(p["pairs"][pair]["axes"]),
+                    "evidence": p["pairs"][pair].get("evidence") or []}
+                   for pair in comparison["pairs"]
+                   if p["pairs"].get(pair, {}).get("status") == "mismatch"],
+    } for num, p in enumerate(comparison["products"], start=1) if p["status"] == "mismatch"]
+
+
+def _unmatched(comparison, types):
+    """Products missing from a document, or absent from the PO."""
     rows = []
-    for a in axes:
-        motif = a.get("motif")
-        if a.get("nature"):
-            motif = _NATURES.get(a["nature"], a["nature"])
+    for num, p in enumerate(comparison["products"], start=1):
+        if p["status"] not in ("missing", "extra"):
+            continue
+        present = [t for t in types if t in p["lines"]]
+        absent = [t for t in types if t not in p["lines"]]
         rows.append({
-            "champ": _CHAMPS.get(a["champ"], a["champ"]),
-            "reference": a["valeurReference"],
-            "comparee": a["valeurComparee"],
-            "ecart": a.get("ecart_signe", a.get("ecart")),
-            "tolerance": a.get("tolerance"),
-            "statut": _statut(a["statut"]),
-            "motif": motif,
+            "num": num,
+            "type": present[0],
+            **_line(p["lines"][present[0]]),
+            "status": _status(p["status"]),
+            "finding": f"On the {' and '.join(present)}, not on the {' or '.join(absent)}",
         })
     return rows
 
 
-def _ligne_amb(source, champs):
-    """Ligne d'un tableau d'ambiguïté. Les anciens comparison.json ne portent
-    pas encore les champs détaillés : ils s'affichent alors vides plutôt que
-    de faire échouer le rendu."""
-    champs = champs or {}
-    return {"source": source,
-            "reference": champs.get("reference") or "—",
-            "designation": champs.get("designation") or "—",
-            "quantite": _fmt_qte(champs.get("quantite")),
-            "unite": champs.get("unite"),
-            "pu": _fmt_montant(champs.get("prixUnitaireHT")),
-            "montant": _fmt_montant(champs.get("montantHT"))}
+def _ambiguities(comparison):
+    """Both sides of each ambiguity: the disputed line, then its candidates."""
+    rows = []
+    for a in comparison["ambiguities"]:
+        left, right = a["pair"].split("↔")
+        rows.append({
+            "pair": _pair_label(a["pair"]),
+            "reason": a["reason"],
+            "lines": [{"source": left, **_line(a["reference_line"])}]
+                     + [{"source": f"{right} candidate", **_line(c)} for c in a["candidates"]],
+        })
+    return rows
 
 
 def build_context(summary, comparison, generated=None):
-    """Assemble le contexte du gabarit à partir des deux JSON de l'analyse."""
+    """Context of the template, from the two JSON files of the analysis."""
     generated = generated or datetime.now()
-    paires = comparison.get("paires", [])
-    types_presents = list(comparison.get("documents", {}).keys())
-
-    # --- documents analysés ------------------------------------------------
-    verdicts = {d["type"]: d for d in summary.get("documents", [])}
-    documents = []
-    for t, meta in comparison.get("documents", {}).items():
-        v = verdicts.get(t, {})
-        documents.append({
-            "type": t,
-            "numero": meta.get("numero") or "—",
-            "date": meta.get("date") or "—",
-            "lignes": meta.get("lignes"),
-            "verdict": _VERDICTS_L7.get(v.get("verdict"), v.get("verdict", "—")),
-            "confiance": v.get("confidence"),
-        })
-
-    # --- synthèse et contrôles d'en-tête -----------------------------------
-    synthese = []
-    for cle in paires:
-        counts = comparison["synthese"].get(cle, {})
-        synthese.append({
-            "paire": cle.replace("↔", " ↔ "),
-            "counts": [{"label": _STATUTS[k][0], "css": _STATUTS[k][1], "n": v}
-                       for k, v in counts.items() if v],
-        })
-
-    entete = []
-    for c in comparison.get("entete", []):
-        if c["statut"] == "ignoré":
-            continue
-        label, css = _CHECKS.get(c["statut"], (c["statut"], "mut"))
-        entete.append({"nom": c["nom"].capitalize(), "message": c["message"],
-                       "statut": {"label": label, "css": css}})
-
-    # --- registre : un bloc par produit, une ligne par document -----------
-    _PAIRE_DE = {"BL": "BC↔BL", "Facture": "BC↔Facture"}
-    _MANQUE = {"BL": "Non livré", "Facture": "Non facturé"}
-    ordre_docs = sorted(types_presents, key=lambda t: _ORDRE_DOCS.get(t, 3))
-    produits, ecarts, absents, vus = [], [], [], set()
-    for num, p in enumerate(comparison.get("produits", []), start=1):
-        fantomes = {}
-        for t in ordre_docs:
-            if t == "BC" or p["lignes"].get(t):
-                continue
-            paire = p["paires"].get(_PAIRE_DE.get(t, ""))
-            if not paire:
-                continue
-            if paire.get("statut") == "manquant":
-                fantomes[t] = _MANQUE[t]
-            elif paire.get("statut") == "ambigu":
-                fantomes[t] = "Ambigu — à trancher"
-        row = {
-            "num": num,
-            "reference": p.get("reference") or "—",
-            "designation": p.get("designation") or "—",
-            "cellules": {t: _cellule(p["lignes"].get(t)) for t in ordre_docs},
-            "fantomes": fantomes,
-            "paires": {},
-            "statut": _statut(p["statut"]),
-        }
-        for cle in paires:
-            paire = p["paires"].get(cle)
-            row["paires"][cle] = _statut(paire["statut"]) if paire else None
-        produits.append(row)
-
-        # Détail : uniquement les paires effectivement en écart. Les axes
-        # conformes du même produit y figurent aussi — l'écart se lit dans
-        # son contexte, pas isolé.
-        if p["statut"] == "écart":
-            blocs = []
-            for cle in paires:
-                paire = p["paires"].get(cle)
-                if paire and paire.get("statut") == "écart":
-                    blocs.append({"paire": cle.replace("↔", " ↔ "),
-                                  "axes": _axes(paire.get("axes") or []),
-                                  "preuves": paire.get("preuves") or []})
-            ecarts.append({"num": num, "reference": row["reference"],
-                           "designation": row["designation"], "blocs": blocs})
-
-        elif p["statut"] in ("manquant", "en_trop"):
-            present = [t for t in types_presents if p["lignes"].get(t)]
-            absent = [t for t in types_presents if not p["lignes"].get(t)]
-            t0 = present[0] if present else None
-            ligne = p["lignes"].get(t0) if t0 else {}
-            # Une même ligne d'origine ne figure qu'une fois (unicité par
-            # document + lignes d'origine — même règle que la vue web).
-            cle_vu = (t0, tuple((ligne or {}).get("lignes_source") or []))
-            if cle_vu in vus:
-                continue
-            vus.add(cle_vu)
-            c = _cellule(ligne) or {}
-            absents.append({
-                "num": num,
-                "doc": t0 or "—",
-                "reference": row["reference"],
-                "designation": row["designation"],
-                "quantite": c.get("qte"),
-                "unite": c.get("unite"),
-                "pu": c.get("pu"),
-                "remise": c.get("remise"),
-                "montant": c.get("montant"),
-                "statut": row["statut"],
-                "constat": (f"Présent au {', '.join(present)} — "
-                            f"absent du {', '.join(absent)}"),
-            })
-
-    # --- ambiguïtés : les deux faces de chaque litige ----------------------
-    ambiguites = []
-    for a in comparison.get("ambiguites", []):
-        gauche, droite = a["paire"].split("↔")
-        lignes = [_ligne_amb(gauche, a.get("ligne_reference"))]
-        for c in a["candidats"]:
-            lignes.append(_ligne_amb(f"{droite} — candidat", c))
-        ambiguites.append({"paire": a["paire"].replace("↔", " ↔ "),
-                           "motif": a["motif"], "lignes": lignes})
-
+    pairs = comparison.get("pairs", [])
+    types = [t for t in _DOCUMENT_ORDER if t in comparison.get("documents", {})]
+    documents = _documents(summary, comparison, types)
     return {
-        "titre": "Rapport de comparaison",
-        "fichier": summary.get("pdf", "—"),
-        "genere_le": generated.strftime("%d/%m/%Y %H:%M"),
-        "verdict": _verdict_global(comparison),
-        "reference_doc": comparison.get("document_reference", "BC"),
-        "types_presents": ordre_docs,
-        "montants": _montants(summary, comparison),
-        "ecart_net": _ecart_net(comparison),
+        "title": "Comparison report",
+        "file": summary.get("pdf", "—"),
+        "generated_at": generated.strftime("%d %B %Y, %H:%M"),
+        "verdict": _verdict(comparison),
+        "types": types,
         "documents": documents,
-        "paires": [c.replace("↔", " ↔ ") for c in paires],
-        "paires_cles": paires,
-        "synthese": synthese,
-        "entete": entete,
-        "produits": produits,
-        "ecarts": ecarts,
-        "absents": absents,
-        "ambiguites": ambiguites,
+        "currency": next((d["currency"] for d in documents if d["currency"]), None),
+        "summary": [{"pair": _pair_label(pair),
+                     "counts": [{**_status(k), "n": n}
+                                for k, n in comparison["summary"][pair].items() if n]}
+                    for pair in pairs],
+        "header": [{"name": c["name"][0].upper() + c["name"][1:], "message": c["message"],
+                    "label": _CHECKS[c["status"]][0], "css": _CHECKS[c["status"]][1]}
+                   for c in comparison["header"] if c["status"] != "skipped"],
+        "amounts": _amounts(documents),
+        "net_gap": _net_gap(comparison) if types else None,
+        "products": _products(comparison, types),
+        "mismatches": _mismatches(comparison),
+        "unmatched": _unmatched(comparison, types),
+        "ambiguities": _ambiguities(comparison),
     }
 
 
+# ------------------------------------------------------------------- rendering
+
 def render_html(context):
-    env = Environment(loader=FileSystemLoader(_TEMPLATES),
-                      autoescape=True)   # le gabarit se termine par .j2 : select_autoescape ne le reconnaîtrait pas
-    return env.get_template("rapport.html.j2").render(**context)
+    # autoescape is explicit: the .j2 extension is not recognised by select_autoescape.
+    env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True,
+                      trim_blocks=True, lstrip_blocks=True)
+    return env.get_template("report.html.j2").render(**context)
 
 
-_WEASYPRINT = None      # None : pas encore tenté · False : indisponible
-_ERREUR = None
+_WEASYPRINT = None      # None: not tried yet, False: not available
+_ERROR = None
 
 
 def _weasyprint():
-    """Importe WeasyPrint une seule fois, succès comme échec.
+    """Import WeasyPrint only once, whether it works or not.
 
-    Python ne met pas en cache les imports ratés : sans cette mémoïsation,
-    WeasyPrint réémettrait sa bannière d'erreur sur stderr à chaque document
-    d'un même lot. L'import est différé pour que le reste du pipeline reste
-    utilisable sans les bibliothèques système de Pango.
+    Python does not remember failed imports: without this, WeasyPrint would print its
+    error banner for every document. The import is late so that the rest of the pipeline
+    works without the Pango library.
     """
-    global _WEASYPRINT, _ERREUR
+    global _WEASYPRINT, _ERROR
     if _WEASYPRINT is None:
-        dll = getattr(config, "WEASYPRINT_DLL_DIR", None)
-        if dll and Path(dll).is_dir():
-            # Doit être posé avant l'import : WeasyPrint lit cette variable au
-            # chargement de sa couche FFI, pas à l'appel de write_pdf.
-            os.environ.setdefault("WEASYPRINT_DLL_DIRECTORIES", str(dll))
+        dll_dir = config.WEASYPRINT_DLL_DIR
+        if dll_dir and Path(dll_dir).is_dir():
+            # Must be set before the import: WeasyPrint reads it when it loads.
+            os.environ.setdefault("WEASYPRINT_DLL_DIRECTORIES", str(dll_dir))
         try:
             from weasyprint import CSS, HTML
             _WEASYPRINT = (HTML, CSS)
         except Exception as exc:
-            lignes = [l for l in str(exc).strip().splitlines() if l.strip()]
-            _ERREUR = lignes[0] if lignes else exc.__class__.__name__
+            _ERROR = next(iter(str(exc).strip().splitlines()), exc.__class__.__name__)
             _WEASYPRINT = False
     return _WEASYPRINT
 
 
 def generate_report(summary, comparison, out_pdf: Path) -> Path:
-    """Rend le rapport PDF. Lève RuntimeError si Pango est introuvable.
-
-    L'appelant décide du sort de l'erreur : le pipeline la signale sans
-    interrompre le lot, l'extraction déjà payée étant enregistrée en amont.
-    """
-    moteur = _weasyprint()
-    if moteur is False:
+    """Render the PDF report. Raises RuntimeError if Pango is not found; the caller
+    decides what to do, the extraction being already saved."""
+    engine = _weasyprint()
+    if engine is False:
         raise RuntimeError(
-            f"WeasyPrint indisponible : {_ERREUR}. "
-            "Installer Pango (MSYS2 : pacman -S mingw-w64-x86_64-pango) et "
-            "renseigner WEASYPRINT_DLL_DIR dans .env (Windows).")
-    HTML, CSS = moteur
+            f"WeasyPrint is not available: {_ERROR}. Install Pango "
+            "(Windows: MSYS2, pacman -S mingw-w64-x86_64-pango) and set "
+            "WEASYPRINT_DLL_DIR in .env if it is not found.")
+    HTML, CSS = engine
 
     html = render_html(build_context(summary, comparison))
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     HTML(string=html, base_url=str(_TEMPLATES)).write_pdf(
-        str(out_pdf), stylesheets=[CSS(str(_TEMPLATES / "rapport.css"))])
+        str(out_pdf), stylesheets=[CSS(str(_TEMPLATES / "report.css"))])
     return out_pdf

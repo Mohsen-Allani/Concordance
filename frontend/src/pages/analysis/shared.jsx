@@ -3,14 +3,14 @@ import { Link2Off, PencilLine } from 'lucide-react';
 
 import { DOC, FIELD_LABEL, NATURE_LABEL, productStatus } from '../../lib/status.js';
 import { fmtMoney, fmtQty, fmtRate, fmtSigned } from '../../lib/format.js';
-import { bcLineOptions, lineNo } from '../../lib/comparison.js';
+import { poLineOptions, lineNo } from '../../lib/comparison.js';
 import { EDITABLE_FIELDS, validateField } from '../../lib/revisions.js';
 
 import { Badge, DocTag } from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 
-/* ------------------------------------------------ marqueurs de ligne */
+/* ------------------------------------------------ line markers */
 
 export function LineMarkers({ type, origins, ctx }) {
   const saved = origins
@@ -20,47 +20,46 @@ export function LineMarkers({ type, origins, ctx }) {
   return (
     <>
       {origins.length > 1 && (
-        <Badge tone="info" dot={false} title={`Lignes d'origine ${origins.map((o) => o + 1).join(', ')} fusionnées (même référence)`}>
-          Fusion
-        </Badge>
+        <Badge tone="info" dot={false} title={`Original lines ${origins.map((o) => o + 1).join(', ')} merged`}>
+          Merged </Badge>
       )}
       {saved.length > 0 && (
         <Badge
           tone="edit"
           dot={false}
-          title={saved.map((f) => Object.entries(f).map(([k, v]) => `${FIELD_LABEL[k] || k} = ${v ?? '(vide)'}`).join(', ')).join(' ; ')}
+          title={saved.map((f) => Object.entries(f).map(([k, v]) => `${FIELD_LABEL[k] || k} = ${v ?? '(empty)'}`).join(', ')).join('; ')}
         >
-          Corrigée
+          Corrected
         </Badge>
       )}
       {pending && (
-        <Badge tone="edit" title="Modification en attente d'enregistrement">
-          Modifiée
+        <Badge tone="edit" title="Change not saved yet">
+          Changed
         </Badge>
       )}
     </>
   );
 }
 
-/* ---------------------------------------------- actions de révision */
+/* ---------------------------------------------- review actions */
 
-/* Liste « affecter à une ligne du BC » (lignes BL / Facture). */
-export function AssignSelect({ type, origins, ctx, suggested, currentBc }) {
-  const options = useMemo(() => bcLineOptions(ctx.comparison), [ctx.comparison]);
-  if (!origins.length || type === 'BC') return null;
+/* "Assign to a PO line" list, for the lines of the DN and the invoice. */
+export function AssignSelect({ type, origins, ctx, suggested, currentPo }) {
+  const options = useMemo(() => poLineOptions(ctx.comparison), [ctx.comparison]);
+  if (!origins.length || type === 'PO') return null;
   return (
     <select
       className="select select-sm"
       value=""
       onChange={(e) => {
         if (e.target.value === '') return;
-        ctx.addOp({ kind: 'assign', doc: type, srcs: origins, bc: Number(e.target.value) });
+        ctx.addOp({ kind: 'assign', doc: type, srcs: origins, po: Number(e.target.value) });
       }}
-      title="Rapprocher cette ligne d'une ligne du bon de commande"
+      title="Match this line with a line of the purchase order"
     >
-      <option value="">{currentBc !== undefined ? 'Réaffecter à…' : 'Affecter à…'}</option>
+      <option value="">{currentPo !== undefined ? 'Move to…' : 'Assign to…'}</option>
       {options.map((o) => (
-        <option key={o.origin} value={o.origin} disabled={o.origin === currentBc}>
+        <option key={o.origin} value={o.origin} disabled={o.origin === currentPo}>
           {o.origin === suggested ? '★ ' : ''}
           {o.label.length > 70 ? `${o.label.slice(0, 70)}…` : o.label}
         </option>
@@ -69,7 +68,7 @@ export function AssignSelect({ type, origins, ctx, suggested, currentBc }) {
   );
 }
 
-export function LineActions({ type, origins, line, ctx, canDetach, suggested, currentBc }) {
+export function LineActions({ type, origins, line, ctx, canDetach, suggested, currentPo }) {
   const editable = origins.length === 1;
   return (
     <div className="line-actions">
@@ -78,19 +77,19 @@ export function LineActions({ type, origins, line, ctx, canDetach, suggested, cu
           size="xs"
           variant="ghost"
           icon={PencilLine}
-          title="Corriger une valeur lue"
+          title="Correct a value"
           onClick={() => ctx.openCorrection({ type, origin: origins[0], line })}
         />
       )}
-      {type !== 'BC' && (
-        <AssignSelect type={type} origins={origins} ctx={ctx} suggested={suggested} currentBc={currentBc} />
+      {type !== 'PO' && (
+        <AssignSelect type={type} origins={origins} ctx={ctx} suggested={suggested} currentPo={currentPo} />
       )}
-      {type !== 'BC' && canDetach && origins.length > 0 && (
+      {type !== 'PO' && canDetach && origins.length > 0 && (
         <Button
           size="xs"
           variant="ghost"
           icon={Link2Off}
-          title="Détacher : laisser cette ligne non rapprochée"
+          title="Detach: leave this line without a match"
           onClick={() => ctx.addOp({ kind: 'detach', doc: type, srcs: origins })}
         />
       )}
@@ -98,32 +97,32 @@ export function LineActions({ type, origins, line, ctx, canDetach, suggested, cu
   );
 }
 
-/* ------------------------------------------------- tableau de lignes */
+/* ------------------------------------------------- table of lines */
 
 const NUM_COLS = [
-  ['quantite', 'Qté', fmtQty],
-  ['unite', 'Unité', (v) => v || '—'],
-  ['prixUnitaireHT', 'PU HT', fmtMoney],
-  ['tauxRemise', 'Remise %', fmtRate],
-  ['montantHT', 'Montant HT', fmtMoney],
+  ['quantity', 'Qty', fmtQty],
+  ['unit', 'Unit', (v) => v || '—'],
+  ['unitPrice', 'Unit price', fmtMoney],
+  ['discountRate', 'Disc. %', fmtRate],
+  ['amount', 'Amount', fmtMoney],
 ];
 
-/* rows : [{ key, type, origins, line, status?, badFields?: Set, actions?, ghost? }] */
+/* rows: [{ key, type, origins, line, status?, badFields?: Set, actions?, ghost? }] */
 export function LineTable({ rows, ctx, showType = true, showStatus = false, showActions = true, empty }) {
-  if (!rows.length) return <div className="table-empty">{empty || 'Aucune ligne.'}</div>;
+  if (!rows.length) return <div className="table-empty">{empty || 'No line.'}</div>;
   return (
     <div className="table-scroll">
       <table className="table table-lines">
         <thead>
           <tr>
             {showType && <th className="col-doc">Doc</th>}
-            <th className="col-no">L.</th>
-            <th>Référence</th>
-            <th>Désignation</th>
+            <th className="col-no">Line</th>
+            <th>Reference</th>
+            <th>Description</th>
             {NUM_COLS.map(([f, label]) => (
-              <th key={f} className={f === 'unite' ? '' : 'text-right'}>{label}</th>
+              <th key={f} className={f === 'unit' ? '' : 'text-right'}>{label}</th>
             ))}
-            {showStatus && <th>Situation</th>}
+            {showStatus && <th>Status</th>}
             {showActions && <th className="col-actions" />}
           </tr>
         </thead>
@@ -142,12 +141,12 @@ export function LineTable({ rows, ctx, showType = true, showStatus = false, show
                 {showType && <td><DocTag type={r.type} size="sm" /></td>}
                 <td className="mono text-muted">{r.origins.map(lineNo).join('+') || '—'}</td>
                 <td className={`mono ${r.badFields?.has('reference') ? 'cell-bad' : ''}`}>{r.line.reference || '—'}</td>
-                <td className="cell-designation">
-                  <span>{r.line.designation || '—'}</span>
+                <td className="cell-description">
+                  <span>{r.line.description || '—'}</span>
                   <LineMarkers type={r.type} origins={r.origins} ctx={ctx} />
                 </td>
                 {NUM_COLS.map(([f, , fmt]) => (
-                  <td key={f} className={`${f === 'unite' ? '' : 'text-right mono'} ${r.badFields?.has(f) ? 'cell-bad' : ''}`}>
+                  <td key={f} className={`${f === 'unit' ? '' : 'text-right mono'} ${r.badFields?.has(f) ? 'cell-bad' : ''}`}>
                     {fmt(r.line[f])}
                   </td>
                 ))}
@@ -162,11 +161,11 @@ export function LineTable({ rows, ctx, showType = true, showStatus = false, show
   );
 }
 
-/* ---------------------------------------- comparaison champ par champ */
+/* ---------------------------------------- comparison field by field */
 
-function fmtField(champ, v) {
-  if (champ === 'quantite') return fmtQty(v);
-  if (champ === 'tauxRemise') return fmtRate(v);
+function fmtField(field, v) {
+  if (field === 'quantity') return fmtQty(v);
+  if (field === 'discountRate') return fmtRate(v);
   return fmtMoney(v);
 }
 
@@ -175,35 +174,34 @@ export function AxesTable({ axes, left, right }) {
     <table className="table table-compact">
       <thead>
         <tr>
-          <th>Champ</th>
+          <th>Field</th>
           <th className="text-right">{left}</th>
           <th className="text-right">{right}</th>
-          <th className="text-right">Écart</th>
-          <th className="text-right">Tolérance</th>
-          <th>Résultat</th>
+          <th className="text-right">Gap</th>
+          <th className="text-right">Tolerance</th>
+          <th>Result</th>
         </tr>
       </thead>
       <tbody>
         {axes.map((ax) => {
-          const st = ax.statut === 'écart' ? 'écart' : ax.statut === 'conforme' ? 'conforme' : 'non_comparable';
-          const s = productStatus(st);
+          const s = productStatus(ax.status);
           return (
-            <tr key={ax.champ} className={ax.statut === 'écart' ? 'row-bad' : ''}>
-              <td>{FIELD_LABEL[ax.champ] || ax.champ}</td>
-              <td className="text-right mono">{fmtField(ax.champ, ax.valeurReference)}</td>
-              <td className="text-right mono">{fmtField(ax.champ, ax.valeurComparee)}</td>
+            <tr key={ax.field} className={ax.status === 'mismatch' ? 'row-bad' : ''}>
+              <td>{FIELD_LABEL[ax.field] || ax.field}</td>
+              <td className="text-right mono">{fmtField(ax.field, ax.reference_value)}</td>
+              <td className="text-right mono">{fmtField(ax.field, ax.compared_value)}</td>
               <td className="text-right mono">
-                {ax.ecart_signe !== undefined && ax.ecart_signe !== null
-                  ? fmtSigned(ax.ecart_signe, (v) => fmtField(ax.champ, v))
+                {ax.signed_gap !== undefined && ax.signed_gap !== null
+                  ? fmtSigned(ax.signed_gap, (v) => fmtField(ax.field, v))
                   : '—'}
               </td>
               <td className="text-right mono text-muted">
-                {ax.tolerance !== null && ax.tolerance !== undefined ? `± ${fmtField(ax.champ, ax.tolerance)}` : '—'}
+                {ax.tolerance !== null && ax.tolerance !== undefined ? `± ${fmtField(ax.field, ax.tolerance)}` : '—'}
               </td>
               <td>
                 <Badge tone={s.tone}>{s.label}</Badge>
                 {ax.nature && <span className="axis-nature">{NATURE_LABEL[ax.nature] || ax.nature}</span>}
-                {ax.motif && <span className="axis-motif">{ax.motif}</span>}
+                {ax.reason && <span className="axis-reason">{ax.reason}</span>}
               </td>
             </tr>
           );
@@ -213,7 +211,7 @@ export function AxesTable({ axes, left, right }) {
   );
 }
 
-/* ------------------------------------------------ fenêtre de correction */
+/* ------------------------------------------------ correction window */
 
 export function CorrectionModal({ target, onClose, onSubmit }) {
   const [values, setValues] = useState({});
@@ -254,34 +252,34 @@ export function CorrectionModal({ target, onClose, onSubmit }) {
     <Modal
       open
       onClose={onClose}
-      title={`Corriger la ligne ${target.origin + 1} — ${meta?.label}`}
-      subtitle="Saisissez la valeur telle qu'imprimée sur le document. Le contrôle arithmétique et la comparaison seront recalculés à l'enregistrement."
+      title={`Correct line ${target.origin + 1} of the ${meta?.label.toLowerCase()}`}
+      subtitle="Type the value as printed on the document. The checks and the comparison are calculated again when you save."
       width={640}
       footer={
         <>
-          <Button onClick={onClose}>Annuler</Button>
+          <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={submit}>
-            Ajouter la correction
+            Add the correction
           </Button>
         </>
       }
     >
       <div className="form-grid">
         {EDITABLE_FIELDS.map((f) => (
-          <label key={f} className={`field ${f === 'designation' ? 'field-wide' : ''}`}>
+          <label key={f} className={`field ${f === 'description' ? 'field-wide' : ''}`}>
             <span className="field-label">{FIELD_LABEL[f]}</span>
             <input
               value={values[f] ?? ''}
               onChange={(e) => setValues((v) => ({ ...v, [f]: e.target.value }))}
               className={errors[f] ? 'input-error' : ''}
-              inputMode={['quantite', 'prixUnitaireHT', 'tauxRemise', 'montantHT'].includes(f) ? 'decimal' : undefined}
+              inputMode={['quantity', 'unitPrice', 'discountRate', 'amount'].includes(f) ? 'decimal' : undefined}
             />
             {errors[f] && <span className="field-error">{errors[f]}</span>}
           </label>
         ))}
       </div>
       <p className="text-muted small">
-        Laisser un champ vide l'efface. La quantité doit être un nombre entier ; la remise est comprise entre 0 et 100.
+        An empty field clears the value. The quantity is a whole number, the discount is between 0 and 100.
       </p>
     </Modal>
   );

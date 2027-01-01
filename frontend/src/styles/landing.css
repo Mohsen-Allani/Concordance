@@ -1,5 +1,5 @@
 /* ===================================================================
- * Page d'accueil (présentation du projet) et illustrations partagées
+ * Home page and its pictures, also used by the login pages
  * =================================================================== */
 
 html {
@@ -32,7 +32,7 @@ html {
   }
 }
 
-/* ----------------------------------------------------- Pastilles, boutons */
+/* ----------------------------------------------------- Pills, buttons */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -151,7 +151,7 @@ html {
   color: var(--primary-bright);
 }
 
-/* ----------------------------------------------------------------- Héros */
+/* ----------------------------------------------------------------- Hero */
 .hero {
   position: relative;
   background: var(--grad-ink);
@@ -248,7 +248,7 @@ html {
   font-size: 0.84rem;
 }
 
-/* --------------------------------------------------------- Visuel héros */
+/* --------------------------------------------------------- Hero picture */
 .hero-visual {
   position: relative;
   height: 470px;
@@ -338,7 +338,7 @@ html {
   to { stroke-dashoffset: -22; }
 }
 
-/* ------------------------------------------------------- Papier (pièce) */
+/* ------------------------------------------------------- Paper document */
 .paper {
   background: #fff;
   color: var(--text);
@@ -348,8 +348,8 @@ html {
   border-top: 4px solid var(--doc-bc);
   font-size: 0.76rem;
 }
-.paper-bl { border-top-color: var(--doc-bl); }
-.paper-fa { border-top-color: var(--doc-fa); }
+.paper-dn { border-top-color: var(--doc-bl); }
+.paper-inv { border-top-color: var(--doc-fa); }
 .paper-head {
   display: flex;
   align-items: center;
@@ -419,7 +419,7 @@ html {
   color: var(--text);
 }
 
-/* ------------------------------------------------------- Carte rapport */
+/* ------------------------------------------------------- Report card */
 .report {
   background: #fff;
   color: var(--text);
@@ -591,7 +591,7 @@ html {
   color: rgba(230, 244, 241, 0.72);
 }
 
-/* -------------------------------------------------------- Problématique */
+/* -------------------------------------------------------- Problem */
 .question {
   position: relative;
   margin-top: 30px;
@@ -786,7 +786,7 @@ html {
   font-size: 1.05rem;
 }
 
-/* --------------------------------------------------------- Fonctionnement */
+/* --------------------------------------------------------- How it works */
 .pipeline {
   list-style: none;
   display: grid;
@@ -864,7 +864,7 @@ html {
   color: #fbbf24;
 }
 
-/* ------------------------------------------------------------- Résultats */
+/* ------------------------------------------------------------- Results */
 .outcomes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1064,7 +1064,7 @@ html {
 .pb-ok { background: var(--ok-soft); color: var(--ok); }
 .pb-err { background: var(--err-soft); color: var(--err); }
 
-/* -------------------------------------------------------- Fonctionnalités */
+/* -------------------------------------------------------- Features */
 .features {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

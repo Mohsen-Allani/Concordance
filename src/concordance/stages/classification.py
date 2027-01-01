@@ -1,14 +1,17 @@
+"""L3: type of each page, asked to the model."""
+
 import json
 from pathlib import Path
 
 from google.genai import types
 
-_PROMPT = """Tu es un classifieur de pages de documents commerciaux.
-Regarde la page et détermine son type.
-Réponds UNIQUEMENT en JSON : {"type": "...", "confiance": 0.0}
-type doit être exactement l'un de : "BC", "BL", "Facture", "AUTRE".
-BC = Bon de Commande, BL = Bon de Livraison, Facture = facture.
-confiance est un nombre entre 0 et 1."""
+PROMPT = """You classify the pages of business documents, in any language.
+Look at the page and decide its type.
+Answer ONLY in JSON: {"type": "...", "confidence": 0.0}
+type must be exactly one of: "PO", "DN", "Invoice", "OTHER".
+PO = purchase order (in French: bon de commande), DN = delivery note (in French:
+bon de livraison), Invoice = invoice (in French: facture).
+confidence is a number between 0 and 1."""
 
 
 def classify_page(client, model: str, image_path: Path) -> dict:
@@ -17,7 +20,7 @@ def classify_page(client, model: str, image_path: Path) -> dict:
         contents=[
             types.Part.from_bytes(data=image_path.read_bytes(),
                                   mime_type="image/png"),
-            _PROMPT,
+            PROMPT,
         ],
         config=types.GenerateContentConfig(
             response_mime_type="application/json",

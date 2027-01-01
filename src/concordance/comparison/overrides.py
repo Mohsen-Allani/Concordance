@@ -1,173 +1,135 @@
-"""Révisions de l'opérateur (BF9) appliquées au rapprochement L8.
+"""The operator's revisions, applied to the matching (L8).
 
-Toute intervention de l'écran de révision se ramène à une seule primitive :
-« la ou les lignes X du document cible sont affectées à la ligne Y du BC —
-ou à rien ». Résoudre une ambiguïté, corriger un appariement, fusionner deux
-lignes livrées en une commandée, détacher une ligne : quatre gestes, une
-structure.
+Everything done on the review screen comes down to one operation: "line(s) X of the
+target document belong to line Y of the PO, or to nothing". Settling an ambiguity,
+fixing a match, merging two delivered lines into one ordered line, detaching a line:
+four gestures, one structure.
 
-Format (JSON, sérialisable, archivable en base comme piste d'audit) :
+Format (JSON, kept in the database as an audit trail):
 
     {
-      "BC↔BL":      {"affectations": {"0": [2, 4], "3": [1]}, "detachees": [5]},
-      "BC↔Facture": {"affectations": {"2": [0]}}
+      "PO↔DN":      {"assignments": {"0": [2, 4], "3": [1]}, "detached": [5]},
+      "PO↔Invoice": {"assignments": {"2": [0]}}
     }
 
-Les index sont ceux des lignes d'origine du document corrigé (position dans
-document["lignes"]) — jamais les index canoniques, qui bougent à chaque fusion.
-Une ligne d'origine absorbée par une fusion automatique (doublon de référence)
-désigne la ligne canonique entière qui la contient.
+The indexes are those of the original lines of the document (position in
+document["lines"]), never the canonical indexes, which move with each merge. An
+original line absorbed by an automatic merge (repeated reference) means the whole
+canonical line that holds it.
 
-Les révisions ne sont pas une modification du résultat : elles sont des
-contraintes injectées avant le rapprochement, qui est ensuite rejoué en entier.
-À documents et révisions identiques, le verdict est identique (BNF1).
+The revisions do not modify the result: they are constraints set before the matching,
+which is then replayed in full. Same documents and same revisions give the same result.
 """
 
-from .canonical import _merge
+from .canonical import merge_lines
 
-PAIRES_AUTORISEES = ("BC↔BL", "BC↔Facture")
+EDITABLE_PAIRS = ("PO↔DN", "PO↔Invoice")
 
 
 class OverrideError(ValueError):
-    """Révision invalide : l'erreur est destinée à l'utilisateur, pas au log."""
+    """Invalid revision; the message is meant for the user."""
 
 
-def _raw_to_canon(lignes):
-    """Index d'origine -> index canonique. Plusieurs origines peuvent pointer
-    la même ligne canonique (fusion automatique sur référence)."""
-    mapping = {}
-    for ci, ligne in enumerate(lignes):
-        for ri in ligne.indices:
-            mapping[ri] = ci
-    return mapping
+def _original_to_canonical(lines):
+    """Original index -> canonical index. Several originals can point to the same
+    canonical line (automatic merge on the reference)."""
+    return {original: i for i, line in enumerate(lines) for original in line.indices}
 
 
-def _normalize_spec(paire, spec, map_ref, map_cible):
-    """Traduit une révision d'une paire en index canoniques, en la validant."""
-    affectations, detachees = {}, set()
+def _index(value, mapping, pair, name):
+    """Canonical index of an original line, or an explicit error."""
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        raise OverrideError(f"{pair}: invalid {name} index \"{value}\"") from None
+    if value not in mapping:
+        raise OverrideError(f"{pair}: {name} line {value} does not exist")
+    return mapping[value]
 
-    for bc_raw, cible_raws in (spec.get("affectations") or {}).items():
-        try:
-            bc_raw = int(bc_raw)
-        except (TypeError, ValueError):
-            raise OverrideError(f"{paire} : index BC invalide « {bc_raw} »")
-        if bc_raw not in map_ref:
-            raise OverrideError(f"{paire} : la ligne BC {bc_raw} n'existe pas")
-        if not isinstance(cible_raws, (list, tuple)) or not cible_raws:
+
+def _read_spec(pair, spec, ref_map, target_map):
+    """Revision of one pair, checked and translated to canonical indexes."""
+    target_type = pair.split("↔")[1]
+    assignments = {}
+    for po_line, targets in (spec.get("assignments") or {}).items():
+        po = _index(po_line, ref_map, pair, "PO")
+        if not isinstance(targets, (list, tuple)) or not targets:
             raise OverrideError(
-                f"{paire} : l'affectation de la ligne BC {bc_raw} doit être "
-                f"une liste non vide d'index")
-        bc = map_ref[bc_raw]
-        if bc in affectations:
+                f"{pair}: the assignment of PO line {po_line} must be a "
+                f"non-empty list of indexes")
+        if po in assignments:
             raise OverrideError(
-                f"{paire} : la ligne BC {bc_raw} reçoit deux affectations "
-                f"(lignes d'origine fusionnées sur la même référence ?)")
-        groupe = []
-        for j in cible_raws:
-            try:
-                j = int(j)
-            except (TypeError, ValueError):
-                raise OverrideError(f"{paire} : index cible invalide « {j} »")
-            if j not in map_cible:
-                raise OverrideError(f"{paire} : la ligne cible {j} n'existe pas")
-            cj = map_cible[j]
-            if cj not in groupe:
-                groupe.append(cj)
-        affectations[bc] = sorted(groupe)
+                f"{pair}: PO line {po_line} has two assignments "
+                f"(original lines merged on the same reference?)")
+        assignments[po] = sorted({_index(j, target_map, pair, target_type) for j in targets})
 
-    for j in spec.get("detachees") or []:
-        try:
-            j = int(j)
-        except (TypeError, ValueError):
-            raise OverrideError(f"{paire} : index détaché invalide « {j} »")
-        if j not in map_cible:
-            raise OverrideError(f"{paire} : la ligne cible {j} n'existe pas")
-        detachees.add(map_cible[j])
+    detached = {_index(j, target_map, pair, target_type)
+                for j in spec.get("detached") or []}
 
-    # Une même ligne cible ne peut servir deux maîtres, ni être à la fois
-    # affectée et détachée : le conflit est signalé, jamais arbitré ici.
-    vues = {}
-    for bc, groupe in affectations.items():
-        for cj in groupe:
-            if cj in vues:
+    # One target line cannot belong to two PO lines, nor be assigned and detached at
+    # the same time: the conflict is reported, never settled here.
+    seen = set()
+    for group in assignments.values():
+        for j in group:
+            if j in seen:
                 raise OverrideError(
-                    f"{paire} : la ligne cible {cj} est affectée à deux "
-                    f"lignes BC différentes")
-            if cj in detachees:
+                    f"{pair}: {target_type} line {j} is assigned to two different PO lines")
+            if j in detached:
                 raise OverrideError(
-                    f"{paire} : la ligne cible {cj} est à la fois affectée "
-                    f"et détachée")
-            vues[cj] = bc
+                    f"{pair}: {target_type} line {j} is both assigned and detached")
+            seen.add(j)
 
-    return affectations, detachees
+    return assignments, detached
 
 
-def _rebuild_with_merges(lignes, affectations):
-    """Fusionne les groupes d'affectation multi-lignes et renvoie la nouvelle
-    liste avec la table de correspondance ancien -> nouvel index canonique.
-
-    Chaque groupe est remplacé par sa fusion, placée à la position de son
-    premier membre ; les quantités et montants s'additionnent, un prix
-    divergent devient inconnu (mêmes règles que la fusion automatique)."""
-    groupes = {min(g): g for g in affectations.values() if len(g) > 1}
-    absorbe = {cj: tete for tete, g in groupes.items() for cj in g if cj != tete}
+def _merge_groups(lines, assignments):
+    """Merge the lines assigned together. Returns the new list and the table old ->
+    new canonical index. Each merged line takes the place of its first member."""
+    groups = {min(g): g for g in assignments.values() if len(g) > 1}
+    absorbed = {j: head for head, g in groups.items() for j in g if j != head}
 
     rebuilt, remap = [], {}
-    for ci, ligne in enumerate(lignes):
-        if ci in absorbe:
-            remap[ci] = None                       # résolu après la boucle
+    for i, line in enumerate(lines):
+        if i in absorbed:
             continue
-        if ci in groupes:
-            rebuilt.append(_merge([lignes[j] for j in groupes[ci]]))
-        else:
-            rebuilt.append(ligne)
-        remap[ci] = len(rebuilt) - 1
-    for cj, tete in absorbe.items():
-        remap[cj] = remap[tete]
+        rebuilt.append(merge_lines([lines[j] for j in groups[i]]) if i in groups else line)
+        remap[i] = len(rebuilt) - 1
+    for j, head in absorbed.items():
+        remap[j] = remap[head]
     return rebuilt, remap
 
 
-def prepare(lignes, overrides):
-    """Applique les révisions aux lignes canoniques.
+def prepare(lines, overrides):
+    """Apply the revisions to the canonical lines.
 
-    lignes    : {type -> [LigneCanonique]} issu de canonicalize()
-    overrides : structure documentée en tête de module (index d'origine)
+    lines      {type -> [CanonicalLine]} from canonicalize()
+    overrides  structure documented at the top of the module, or None
 
-    Renvoie (lignes, resolutions, exclusions) :
-      lignes      — listes cibles éventuellement re-fusionnées
-      resolutions — {paire -> {index canonique BC -> index canonique cible}}
-      exclusions  — {paire -> ensemble d'index canoniques cibles détachés}
+    Returns (lines, resolutions, exclusions):
+      lines        target lists, merged again where needed
+      resolutions  {pair -> {canonical PO index -> canonical target index}}
+      exclusions   {pair -> set of detached canonical target indexes}
     """
     resolutions, exclusions = {}, {}
-    if not overrides:
-        return lignes, resolutions, exclusions
-
-    inconnues = set(overrides) - set(PAIRES_AUTORISEES)
-    if inconnues:
+    unknown = set(overrides or {}) - set(EDITABLE_PAIRS)
+    if unknown:
         raise OverrideError(
-            f"paires non révisables : {', '.join(sorted(inconnues))} — "
-            f"seules {' et '.join(PAIRES_AUTORISEES)} le sont")
+            f"pairs that cannot be revised: {', '.join(sorted(unknown))}; "
+            f"only {' and '.join(EDITABLE_PAIRS)} can")
 
-    map_ref = _raw_to_canon(lignes["BC"]) if "BC" in lignes else {}
-    lignes = dict(lignes)
-
-    for paire in PAIRES_AUTORISEES:
-        spec = overrides.get(paire)
+    lines = dict(lines)
+    for pair in EDITABLE_PAIRS:
+        spec = (overrides or {}).get(pair)
         if not spec:
             continue
-        cible = paire.split("↔")[1]
-        if cible not in lignes:
-            raise OverrideError(f"{paire} : aucun document {cible} dans l'analyse")
+        target = pair.split("↔")[1]
+        if target not in lines:
+            raise OverrideError(f"{pair}: no {target} document in this analysis")
 
-        affectations, detachees = _normalize_spec(
-            paire, spec, map_ref, _raw_to_canon(lignes[cible]))
+        assignments, detached = _read_spec(pair, spec, _original_to_canonical(lines["PO"]),
+                                           _original_to_canonical(lines[target]))
+        lines[target], remap = _merge_groups(lines[target], assignments)
+        resolutions[pair] = {po: remap[group[0]] for po, group in assignments.items()}
+        exclusions[pair] = {remap[j] for j in detached}
 
-        rebuilt, remap = _rebuild_with_merges(lignes[cible], affectations)
-        lignes[cible] = rebuilt
-        resolutions[paire] = {bc: remap[g[0]] for bc, g in affectations.items()}
-        exclusions[paire] = {remap[cj] for cj in detachees}
-
-    return lignes, resolutions, exclusions
-
-
-__all__ = ["prepare", "OverrideError", "PAIRES_AUTORISEES"]
+    return lines, resolutions, exclusions

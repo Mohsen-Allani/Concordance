@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "concordance"
-version = "1.0.0"
-description = "Automatic three-way matching of purchase orders, delivery notes and invoices (BC / BL / Facture) with a Vision-LLM extraction pipeline."
+version = "1.1.0"
+description = "Automatic three-way matching of purchase orders, delivery notes and invoices."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Mohsen Allani" }, { name = "Mariem Boughizene" }]
@@ -21,13 +21,13 @@ classifiers = [
 dependencies = [
     # Pipeline L0 -> L9
     "google-genai",              # L3, L5: Vision-LLM (Gemini)
-    "PyMuPDF>=1.24.3",                 # L0, L1: splitting, rendering, text density
+    "PyMuPDF>=1.24.3",           # L0, L1: splitting, rendering, text density
     "opencv-python-headless",    # L2: scanned-page preprocessing
     "numpy",
-    "python-dateutil",           # L6: date normalisation
+    "python-dateutil",           # L6: date normalization
     "pydantic>=2",
     "rapidfuzz",                 # L8: text similarity
-    "weasyprint",                # L9: PDF report (needs Pango, see README)
+    "weasyprint",                # L9: PDF report (needs Pango, see docs/operations.md)
     "jinja2",                    # L9: report templates
     # Persistence
     "SQLAlchemy>=2.0",
@@ -80,7 +80,7 @@ extend-exclude = ["migrations/versions"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]
 ignore = [
-    "E501",   # line length is a guideline here, long French docstrings are fine
+    "E501",   # line length is a guideline here
     "E741",   # `l` is used as a line variable throughout the comparison engine
     "B008",   # FastAPI idiom: Depends() in argument defaults
     "B904",   # exception chaining: user-facing errors deliberately drop the cause

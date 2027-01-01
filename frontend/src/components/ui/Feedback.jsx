@@ -5,7 +5,7 @@ export function Spinner({ size = 18 }) {
   return <Loader2 size={size} className="spin" aria-hidden />;
 }
 
-export function FullPageLoader({ label = 'Chargement…' }) {
+export function FullPageLoader({ label = 'Loading…' }) {
   return (
     <div className="fullpage-loader">
       <Spinner size={26} />
@@ -14,7 +14,7 @@ export function FullPageLoader({ label = 'Chargement…' }) {
   );
 }
 
-export function LoadingBlock({ label = 'Chargement…' }) {
+export function LoadingBlock({ label = 'Loading…' }) {
   return (
     <div className="loading-block">
       <Spinner />
@@ -41,12 +41,12 @@ export function ErrorState({ error, onRetry }) {
     <div className="error-state">
       <AlertOctagon size={20} />
       <div>
-        <strong>Impossible de charger les données</strong>
+        <strong>The data could not be loaded</strong>
         <p>{error?.message || String(error)}</p>
       </div>
       {onRetry && (
         <Button icon={RotateCw} size="sm" onClick={onRetry}>
-          Réessayer
+          Try again
         </Button>
       )}
     </div>

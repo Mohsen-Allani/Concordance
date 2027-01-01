@@ -1,23 +1,22 @@
+"""L4: pages of the same type form one document."""
+
+
 def group_pages(page_types: list[str]) -> list[dict]:
+    """Pages of each type, in order of first appearance."""
     groups: dict[str, list[int]] = {}
-    order: list[str] = []
-    for idx, ptype in enumerate(page_types):
-        page_no = idx + 1
-        if ptype not in groups:
-            groups[ptype] = []
-            order.append(ptype)
-        groups[ptype].append(page_no)
-    return [{"type": t, "pages": groups[t]} for t in order]
+    for page_no, page_type in enumerate(page_types, start=1):
+        groups.setdefault(page_type, []).append(page_no)
+    return [{"type": t, "pages": pages} for t, pages in groups.items()]
+
 
 def validate_scope(groups: list[dict]) -> list[str]:
+    """Reasons why the PDF cannot be compared; empty if it can."""
     counts = {g["type"]: len(g["pages"]) for g in groups}
     errors = []
-
-    if counts.get("BC", 0) == 0:
-        errors.append("aucune page BC trouvée")
-    if counts.get("AUTRE", 0) > 0:
-        errors.append(f"{counts['AUTRE']} page(s) non reconnue(s)")
-    if counts.get("BL", 0) == 0 and counts.get("Facture", 0) == 0:
-        errors.append("attendu au moins 1 BL ou 1 Facture, aucun trouvé")
-
+    if not counts.get("PO"):
+        errors.append("no PO page found")
+    if counts.get("OTHER"):
+        errors.append(f"{counts['OTHER']} page(s) not recognised")
+    if not counts.get("DN") and not counts.get("Invoice"):
+        errors.append("expected at least 1 DN or 1 Invoice, none found")
     return errors

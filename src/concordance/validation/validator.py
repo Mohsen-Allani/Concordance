@@ -1,9 +1,8 @@
-"""Orchestration de L7.
+"""Validation of one document (L7).
 
-Enchaînement : échelle de tolérance -> remise implicite -> contrôle des lignes
--> reconstruction des totaux -> document corrigé -> certification -> score.
-Aucune étape ne décide seule du verdict : le verdict découle de la certification
-et des anomalies structurelles, le score mesure la qualité.
+Tolerance -> implicit discount -> check of the lines -> reconstruction of the totals ->
+corrected document -> certification -> score. No step decides alone: the verdict comes
+from the certification and the structural problems, the score measures the quality.
 """
 
 import copy
@@ -17,117 +16,117 @@ from .totals import CORE, reconcile_totals
 
 
 def _discount_check(rate, implied, spread):
-    if not implied:
-        return None
     if rate == 0:
-        return Check("remise lignes", "ok", "aucune remise implicite")
+        return Check("line discounts", "ok", "no implicit discount")
     if rate is not None:
-        return Check("remise lignes", "recovered",
-                     f"remise non étiquetée ≈ {q3(rate)}% sur {len(implied)} ligne(s)")
-    return Check("remise lignes", "warning",
-                 f"remises implicites divergentes (dispersion {q3(spread)} points)")
+        return Check("line discounts", "recovered",
+                     f"unprinted discount ≈ {q3(rate)}% on {len(implied)} line(s)")
+    return Check("line discounts", "warning",
+                 f"implicit discounts disagree (spread of {q3(spread)} points)")
 
 
 def _apply_solver(solver, corrected, checks, recovered, suggestions, tol):
     for k in CORE:
-        read, best = solver.read.get(k), solver.best.get(k)
+        read, best = solver.read[k], solver.best[k]
         if best is None:
             continue
+        corrected["totals"][k] = best
         if read is None:
-            if not best:
-                continue
-            recovered[k] = best
-            checks.append(Check(f"totaux.{k}", "recovered", f"absent → reconstruit {best}"))
+            if best:
+                recovered[k] = best
+                checks.append(Check(f"totals.{k}", "recovered", f"absent → rebuilt as {best}"))
         elif not close(best, read, tol.material(solver.scale)):
             suggestions[k] = best
-            checks.append(Check(f"totaux.{k}", "warning",
-                                f"lu {read}, valeur cohérente {best}"))
+            checks.append(Check(f"totals.{k}", "warning",
+                                f"read {read}, consistent value {best}"))
         else:
-            checks.append(Check(f"totaux.{k}", "ok", f"{read}"))
-
-    corrected.setdefault("totaux", {})
-    for k in CORE:
-        if solver.best.get(k) is not None:
-            corrected["totaux"][k] = solver.best[k]
+            checks.append(Check(f"totals.{k}", "ok", f"{read}"))
 
     if solver.ambiguous:
-        first = solver.alternatives[0]["champs_divergents"] if solver.alternatives else {}
-        detail = ", ".join(f"{k} : {v[0]} ou {v[1]}" for k, v in first.items())
-        checks.append(Check("solveur", "warning",
-                            f"{len(solver.alternatives)} reconstruction(s) concurrente(s) "
-                            f"sur des champs absents du document — {detail}"))
+        detail = ", ".join(f"{k}: {a} or {b}" for k, (a, b)
+                           in solver.alternatives[0]["diverging_fields"].items())
+        checks.append(Check("solver", "warning",
+                            f"{len(solver.alternatives)} competing reconstruction(s) "
+                            f"on fields absent from the document: {detail}"))
 
 
-def validate_document(norm, doc_type=None):
-    """Valide un document normalisé (L6) et retourne un ValidationReport."""
+def _spread_discount(rate, corrected, solver, sums, tol):
+    """Write the implicit discount on the lines that do not print it.
+
+    The agreement of the lines is enough: consensus_discount returns a rate only if
+    EVERY measurable line implies the same one, within its rounding. The confirmation by
+    the totals, when there are some, is recorded for information."""
+    for line in corrected["lines"]:
+        if line.get("discountRate") is None and None not in (
+                line.get("quantity"), line.get("unitPrice")):
+            line["discountRate"] = q3(rate)
+
+    if solver is None or sums.gross is None:
+        return None
+    expected = sums.gross * (1 - rate / 100)
+    if close(solver.best["netSubtotal"], expected, tol.terms(sums.quantity + 1, expected)):
+        return Check("discount ↔ totals", "confirmed",
+                     f"discount of {q3(rate)}% confirmed by the rebuilt netSubtotal")
+    return Check("discount ↔ totals", "warning",
+                 f"discount of {q3(rate)}% deduced from the lines but not confirmed "
+                 f"by the totals")
+
+
+def _certification_check(certificate):
+    if not certificate["applicable"]:
+        return Check("certification", "ok", "no amount in this document, nothing to certify")
+    if certificate["certified"]:
+        return Check("certification", "ok",
+                     f"whole chain checked ({certificate['relations_ok']} relations)")
+    return Check("certification", "error" if certificate["relations_failed"] else "warning",
+                 f"chain not certified: {certificate['relations_failed']} failed, "
+                 f"{certificate['relations_skipped']} relation(s) skipped")
+
+
+def validate_document(doc, doc_type):
+    """Validate a normalised document (L6) and return a ValidationReport."""
     checks, recovered, suggestions = [], {}, {}
-    lines = norm.get("lignes") or []
-    totals = norm.get("totaux") or {}
-    tol = Tolerance.infer(norm)
+    lines = doc.get("lines") or []
+    totals = doc.get("totals") or {}
+    tol = Tolerance.infer(doc)
 
     rate, implied, spread = consensus_discount(lines, tol)
-    check = _discount_check(rate, implied, spread)
-    if check:
-        checks.append(check)
+    if implied:
+        checks.append(_discount_check(rate, implied, spread))
 
     monetary = bool(totals) or any(
-        ln.get("prixUnitaireHT") is not None or ln.get("montantHT") is not None
-        for ln in lines)
+        line.get("unitPrice") is not None or line.get("amount") is not None
+        for line in lines)
     line_checks, sums = reconcile_lines(lines, rate, tol, monetary)
     checks.extend(line_checks)
 
-    corrected = copy.deepcopy(norm)
+    corrected = copy.deepcopy(doc)
     solver = None
     if totals and (sums.gross is not None or sums.net is not None):
         solver = reconcile_totals(totals, sums, rate, tol)
         _apply_solver(solver, corrected, checks, recovered, suggestions, tol)
 
-    if rate not in (None, 0):
-        # Le consensus des lignes suffit à propager le taux : consensus_discount
-        # ne renvoie un taux que si CHAQUE ligne mesurable implique le même taux
-        # à son incertitude d'arrondi près. La confirmation par les totaux,
-        # quand ils existent, reste consignée à titre informatif.
-        if solver is not None and sums.gross is not None:
-            expected_net = sums.gross * (1 - rate / 100)
-            if close(solver.best.get("netHT"), expected_net,
-                     tol.terms(sums.quantity + 1, expected_net)):
-                checks.append(Check("remise ↔ totaux", "confirmed",
-                                    f"remise {q3(rate)}% confirmée par le netHT reconstruit"))
-            else:
-                checks.append(Check("remise ↔ totaux", "warning",
-                                    f"remise {q3(rate)}% déduite des lignes mais non "
-                                    f"confirmée par les totaux"))
-        recovered["tauxRemise"] = q3(rate)
-        for ln in corrected.get("lignes") or []:
-            if ln.get("tauxRemise") is None and None not in (
-                    ln.get("quantite"), ln.get("prixUnitaireHT")):
-                ln["tauxRemise"] = q3(rate)
+    if rate:
+        recovered["discountRate"] = q3(rate)
+        check = _spread_discount(rate, corrected, solver, sums, tol)
+        if check:
+            checks.append(check)
 
-    if not norm.get("numero"):
-        checks.append(Check("numéro", "error", "numéro de document manquant"))
-    if not (norm.get("fournisseur") or {}).get("nom"):
-        checks.append(Check("fournisseur", "warning", "nom du fournisseur manquant"))
+    if not doc.get("number"):
+        checks.append(Check("number", "error", "document number missing"))
+    if not (doc.get("supplier") or {}).get("name"):
+        checks.append(Check("supplier", "warning", "supplier name missing"))
     if not lines:
-        checks.append(Check("lignes", "error", "aucune ligne extraite"))
+        checks.append(Check("lines", "error", "no line extracted"))
 
     certificate = certify_document(corrected, tol)
-    if not certificate["applicable"]:
-        checks.append(Check("certification", "ok",
-                            "document sans contenu arithmétique — rien à certifier"))
-    elif certificate["certified"]:
-        checks.append(Check("certification", "ok",
-                            f"chaîne complète vérifiée ({certificate['relations_ok']} relations)"))
-    else:
-        status = "error" if certificate["relations_échec"] else "warning"
-        checks.append(Check("certification", status,
-                            f"chaîne non certifiée : {certificate['relations_échec']} échec(s), "
-                            f"{certificate['relations_ignorées']} relation(s) ignorée(s)"))
+    checks.append(_certification_check(certificate))
 
     score, components = confidence(corrected, doc_type, sums, certificate, solver)
 
     has_error = any(c.status == "error" for c in checks) or sums.unreconciled > 0
     not_certified = certificate["applicable"] and not certificate["certified"]
-    # une ambiguïté n'est bloquante que si la chaîne arithmétique ne la tranche pas
+    # An ambiguity blocks only if the arithmetic does not settle it.
     blocking_ambiguity = (solver is not None and solver.ambiguous
                           and not certificate["certified"])
     if has_error or not_certified or blocking_ambiguity:
@@ -138,14 +137,14 @@ def validate_document(norm, doc_type=None):
         verdict = "ok"
 
     solver_detail = {} if solver is None else {
-        "relations_satisfaites": solver.satisfied,
-        "relations_applicables": solver.applicable,
-        "qualité": str(q3(solver.quality)),
-        "coût_relatif_des_corrections": str(q3(solver.edit_cost)),
-        "seuil_matérialité": str(q3(tol.material(solver.scale))),
-        "champs_reconstruits": list(solver.reconstructed),
-        "ambigu": solver.ambiguous,
-        "ambiguïté_bloquante": blocking_ambiguity,
+        "relations_satisfied": solver.satisfied,
+        "relations_applicable": solver.applicable,
+        "quality": str(q3(solver.quality)),
+        "relative_edit_cost": str(q3(solver.edit_cost)),
+        "material_threshold": str(q3(tol.material(solver.scale))),
+        "rebuilt_fields": list(solver.reconstructed),
+        "ambiguous": solver.ambiguous,
+        "blocking_ambiguity": blocking_ambiguity,
         "alternatives": solver.alternatives,
     }
 

@@ -1,8 +1,7 @@
-# Interface React de Concordance.
+# React interface of Concordance.
 #
-# Étape 1 : construction de l'application (npm run build -> dist/).
-# Étape 2 : nginx sert dist/ et relaie /api vers le backend (service « app »).
-# Le navigateur ne voit qu'une seule origine : aucun CORS à configurer.
+# Step 1: build the application (npm run build -> dist/).
+# Step 2: nginx serves dist/ and passes /api on to the backend (service "app").
 
 FROM node:20-alpine AS build
 WORKDIR /app
