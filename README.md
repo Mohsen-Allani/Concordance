@@ -1,154 +1,90 @@
 # Concordance
 
-[![CI](https://github.com/Mohsen-Allani/Concordance/actions/workflows/ci.yml/badge.svg)](https://github.com/Mohsen-Allani/Concordance/actions/workflows/ci.yml)
+A web app that compares the purchase order, the delivery note and the invoice of one purchase, and shows every quantity or price that does not match.
 
-Automatic three-way matching of **purchase orders (BC)**, **delivery notes (BL)** and **invoices (Facture)**.
+![Three documents that disagree are uploaded as one PDF, read by the app, compared line by line and turned into a report](docs/demo.webp)
 
-Concordance reads a PDF of scanned or digital commercial documents, extracts their content with a Vision-LLM, checks the arithmetic, compares the three documents line by line, and produces a report that tells a human exactly what does not match.
+The companies, people and documents shown here are invented.
 
-The project began during a summer 2026 internship at UlyTech. This check is often done by hand, which is slow and error-prone, especially with poor scans and suppliers who name the same field differently.
+![The matched lines of a purchase, the dashboard and the page where unclear lines are settled](docs/app.png)
 
-## Features
+## Background
 
-- **Format-agnostic extraction.** A Vision-LLM (Gemini) goes from page image to structured JSON, so "supp", "supplier" or "fournisseur" all land in the same field.
-- **Scan handling.** OpenCV deskew, denoise and contrast enhancement for low-quality scans. Native PDFs skip this step.
-- **Arithmetic validation.** A constraint solver checks `qty x unit price`, discounts, VAT and totals. Tolerances are derived from each document's own printed precision, never hardcoded.
-- **BC-anchored comparison.** The purchase order is the reference. Lines are matched by evidence (exact reference, then reference found in a description, then text similarity), and ambiguous matches are flagged instead of guessed.
-- **Human in the loop.** Low-confidence results go to review. The operator can fix values, resolve ambiguities, reassign, merge or detach lines. Every revision replays the whole deterministic chain, so results stay reproducible.
-- **Report and history.** PDF report per analysis, full history in PostgreSQL, web dashboard.
+I worked on this project during my summer 2026 internship at UlyTech, which started on 1 July 2026.
+
+Companies often do this check by hand. It is slow, and mistakes are easy to miss: scans are crooked, and each supplier writes the same product in its own way.
+
+## What it does
+
+- **Reads scans and digital PDFs**: crooked pages are straightened and cleaned, then an AI model (Gemini) turns each document into data.
+- **Checks the amounts**: every line, the discounts, the VAT and the totals of each document.
+- **Matches the lines**: delivered and invoiced products are compared with the order, by reference first and then by description.
+- **Asks when it is not sure**: you settle unclear lines, correct a value or merge lines, and the result is calculated again.
+- **Reports and history**: a PDF report for each purchase, a dashboard, and private accounts.
 
 ## How it works
 
-```
-PDF
- |  L0  ingestion        split and render pages (300 dpi)
- |  L1  detection        native text or scanned page
- |  L2  preprocessing    deskew, denoise, contrast (scans only)
- |  L3  classification   BC / BL / Facture / other, per page   [Vision-LLM]
- |  L4  grouping         pages -> documents, scope check
- |  L5  extraction       image -> structured JSON              [Vision-LLM]
- |  L6  normalization    canonical fields, Decimal amounts, dates
- |  L7  validation       arithmetic solver, confidence score
- |  L8  comparison       BC <-> BL, BC <-> Facture, per product
- |  L9  report + storage PDF report, PostgreSQL archive
- v
-Web app: upload, dashboard, history, review, report download
-```
+![One PDF goes through four steps: clean the scans, read each page with Gemini, check the amounts, match the lines. The result is a report](docs/how-it-works.png)
 
-Only L3 and L5 call the model. L6 to L9 are deterministic and can be replayed for free from the saved extraction. See [docs/architecture.md](docs/architecture.md).
+Only the reading step calls Gemini. Its answer is saved, so the later steps can run again for free and always give the same result. [docs/architecture.md](docs/architecture.md) explains each stage.
 
-## Quick start
+## Run the app
 
-Requirements: Python 3.11+, Node.js 20+, PostgreSQL 14+, a [Gemini API key](https://aistudio.google.com/apikey). WeasyPrint needs the Pango library for PDF reports (see [docs/operations.md](docs/operations.md) for your OS).
+You need Python 3.11 or newer, Node.js 20 or newer, PostgreSQL 14 or newer and a [Gemini API key](https://aistudio.google.com/apikey). The PDF reports also need the Pango library ([how to install it](docs/operations.md#pango-for-the-pdf-reports)).
 
 ```bash
-git clone https://github.com/Mohsen-Allani/Concordance.git
-cd Concordance
-
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate    # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-
-cp .env.example .env               # then edit: DATABASE_URL, SECRET_KEY, GEMINI_API_KEY
-alembic upgrade head               # create the database schema
-concordance serve                  # API on http://127.0.0.1:8000
+cp .env.example .env
 ```
 
-Generate a secret with `openssl rand -hex 32`.
+Fill in `.env`: the address of an empty PostgreSQL database, a long random `SECRET_KEY` and your `GEMINI_API_KEY`. Then create the tables and start the server:
 
-In a second terminal, start the web interface:
+```bash
+alembic upgrade head
+concordance serve            # port 8000
+```
+
+In a second terminal, start the interface and create an account at `http://localhost:5173`:
 
 ```bash
 cd frontend
 npm install
-npm run dev                        # http://localhost:5173
+npm run dev
 ```
 
-Then create an account on the sign-up page.
+With Docker, `docker compose up --build` starts everything, PostgreSQL included. `.env` still needs the two keys.
 
-### With Docker
+To try it without the web app or a database, `concordance run --no-db` analyses the PDF in `samples/` and writes the report in `data/outputs/`.
+
+Your documents are sent to Gemini to be read. Check that you are allowed to share them.
+
+## Run the tests
+
+The tests use a temporary SQLite database and prepared answers in place of Gemini, so they need no key.
 
 ```bash
-cp .env.example .env               # set SECRET_KEY and GEMINI_API_KEY
-docker compose up --build          # http://localhost:5173, PostgreSQL included
+pytest
 ```
 
-## Command line
-
-| Command | What it does | Calls the model |
-|---|---|---|
-| `concordance run [pdf ...]` | Full pipeline L0 to L9 (default input: `samples/*.pdf`) | yes |
-| `concordance compare [folder ...]` | Replay L6 to L8 on saved extractions | no |
-| `concordance report [folder ...]` | Regenerate PDF reports | no |
-| `concordance revise <folder> [file.json]` | Replay the comparison under operator revisions | no |
-| `concordance history [id]` | List stored analyses, or show one | no |
-| `concordance create-user NAME EMAIL` | Create an account (password prompted) | no |
-| `concordance serve` | Start the web application | no |
-
-`concordance run --no-db` skips the database, so you can try the pipeline with only a Gemini key. Results are written to `data/outputs/<pdf name>/`.
-
-## Configuration
-
-All settings come from environment variables or a `.env` file at the project root. See [.env.example](.env.example).
-
-| Variable | Required | Purpose |
-|---|---|---|
-| `DATABASE_URL` | web app, `run` with storage | PostgreSQL URL |
-| `SECRET_KEY` | web app | Signs session tokens |
-| `GEMINI_API_KEY` | `run`, uploads | Vision-LLM access |
-| `GEMINI_MODEL` | no | Model name (default `gemini-3.1-flash-lite`) |
-| `TOKEN_MINUTES` | no | Session lifetime, default 480 |
-| `CONCORDANCE_DATA_DIR` | no | Output and upload location, default `./data` |
-| `WEASYPRINT_DLL_DIR` | Windows | Folder with Pango DLLs |
-
-## Development
-
-```bash
-make install     # editable install with dev tools
-make test        # no external service needed
-make lint        # ruff
-```
-
-Tests run on SQLite and a fake Gemini client, so they need neither PostgreSQL nor an API key. Migration tests run against a real PostgreSQL when `TEST_POSTGRES_URL` is set (CI does this). See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Optional semantic veto in L8 (multilingual embeddings, heavy download):
-
-```bash
-pip install -e ".[semantic]"
-```
-
-## Project layout
+## Structure
 
 ```
 src/concordance/
-  stages/        L0-L6  ingestion, detection, preprocessing, classification,
-                        grouping, extraction, normalization
-  validation/    L7     solver, tolerance, scoring, certification
-  comparison/    L8     matching engine, operator overrides
-  reporting/     L9     Jinja2 + WeasyPrint report
-  db/            L9     SQLAlchemy models and persistence
-  webapp/               FastAPI routes and the first, static interface
-  schemas/              JSON schemas sent to the Vision-LLM
-  pipeline.py           orchestration of L0 to L9
-  replay.py             free replay of L6 to L9
-  cli.py                the `concordance` command
-frontend/               React interface (Vite)
-migrations/             Alembic migrations
-tests/                  pytest suite
-docs/                   architecture, API, operations
-samples/                one synthetic demo PDF
+  stages/        from the PDF to clean data
+  validation/    amounts of each document
+  comparison/    matching of the lines
+  reporting/     PDF report
+  db/            PostgreSQL tables
+  webapp/        API (FastAPI)
+frontend/        interface (React)
+migrations/      database versions
+tests/
+samples/         one invented purchase
+docs/            architecture, API, operations
 ```
-
-## Documentation
-
-- [Architecture](docs/architecture.md): layers, design principles, current gaps
-- [API reference](docs/api.md): endpoints and the revision format
-- [Operations](docs/operations.md): installation per OS, PostgreSQL, WeasyPrint, security notes
-
-## Privacy
-
-Documents are business records. Keep real supplier documents out of the repository: `data/` and `samples/private/` are git-ignored.
 
 ## Authors
 
-[Mohsen Allani](https://github.com/Mohsen-Allani) and [Mariem Boughizene](https://github.com/Boug-Mariem)
+[Mohsen Allani](https://github.com/Mohsen-Allani) and [Mariem Boughizene](https://github.com/Boug-Mariem).
