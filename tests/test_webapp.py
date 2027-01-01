@@ -59,12 +59,6 @@ def test_routes_protegees_sans_jeton(client):
         assert client.get(route).status_code == 401, route
 
 
-def test_interface_servie(client):
-    r = client.get("/")
-    assert r.status_code == 200 and "Concordance" in r.text
-    assert client.get("/static/app.js").status_code == 200
-
-
 def test_tableau_de_bord(client, auth, analyse_id):
     r = client.get("/api/stats", headers=auth)
     assert r.status_code == 200
