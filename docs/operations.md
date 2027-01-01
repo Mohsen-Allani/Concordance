@@ -1,58 +1,63 @@
 # Operations
 
-## Installation by platform
+## Pango, for the PDF reports
 
-### System library for PDF reports
+WeasyPrint draws the reports with the Pango library. Without it the analyses still complete, and the report step gives a clear error.
 
-WeasyPrint renders reports with Pango. Without it, analyses still complete and the report step reports a clear error.
-
-- **Debian / Ubuntu**: `sudo apt install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0`
+- **Debian, Ubuntu**: `sudo apt install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0`
 - **macOS**: `brew install pango`
-- **Windows**: install [MSYS2](https://www.msys2.org), then in its shell run `pacman -S mingw-w64-x86_64-pango`. The default folder `C:\msys64\mingw64\bin` is detected automatically; for another location set `WEASYPRINT_DLL_DIR` in `.env`.
-- **Docker**: handled by the provided `Dockerfile`.
+- **Windows**: install [MSYS2](https://www.msys2.org), then run `pacman -S mingw-w64-x86_64-pango` in its shell. The folder `C:\msys64\mingw64\bin` is found automatically; for another one, set `WEASYPRINT_DLL_DIR`.
+- **Docker**: already in the image.
 
-### PostgreSQL
-
-Create a database and a user, then put the URL in `.env`:
+## PostgreSQL
 
 ```sql
 CREATE USER concordance WITH PASSWORD 'change-me';
 CREATE DATABASE concordance OWNER concordance;
 ```
 
-```
-DATABASE_URL=postgresql+psycopg://concordance:change-me@localhost:5432/concordance
-```
-
-Apply the schema with `alembic upgrade head`. Special characters in the password must be URL-encoded (`@` becomes `%40`).
-
-### Python environment
+Put the address in `DATABASE_URL`. Special characters in the password must be URL-encoded (`@` becomes `%40`).
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+alembic upgrade head                           # create or update the tables
+alembic revision --autogenerate -m "message"   # after a change in db/models.py
 ```
 
-With conda: `conda create -n concordance python=3.12 && conda activate concordance && pip install -e ".[dev]"`.
+## Configuration
 
-## Migrations
+Settings are environment variables or lines of a `.env` file at the root of the project ([.env.example](../.env.example)).
 
-```bash
-alembic upgrade head                           # apply
-alembic revision --autogenerate -m "message"   # after changing db/models.py
-alembic downgrade -1                           # roll back one step
-```
+| Variable | Needed for | Purpose |
+|---|---|---|
+| `DATABASE_URL` | web application, `run` | PostgreSQL address |
+| `SECRET_KEY` | web application | Signs the session tokens |
+| `GEMINI_API_KEY` | `run`, uploads | Access to the model |
+| `GEMINI_MODEL` | optional | Model name, `gemini-3.1-flash-lite` by default |
+| `TOKEN_MINUTES` | optional | Length of a session, 480 by default |
+| `CONCORDANCE_DATA_DIR` | optional | Folder of the results and uploads, `./data` by default |
+| `CONCORDANCE_SEMANTIC_VETO` | optional | `0` turns off the semantic check of L8 |
+| `WEASYPRINT_DLL_DIR` | Windows | Folder of the Pango DLLs |
 
-CI checks that the migrations produce exactly the schema described by the models.
+The semantic check needs an optional and heavy package: `pip install -e ".[semantic]"`.
 
-## Data and backups
+## Command line
 
-Everything written at runtime lives in `data/` (or `CONCORDANCE_DATA_DIR`): `outputs/` holds one folder per analysis, `uploads/` the submitted PDFs. Back it up together with the database. Report paths stored in the database are relative to the project root.
+| Command | What it does | Calls the model |
+|---|---|---|
+| `concordance run [pdf ...]` | Whole pipeline (`samples/*.pdf` by default) | yes |
+| `concordance compare [folder ...]` | Replay L6 to L8 on saved extractions | no |
+| `concordance report [folder ...]` | Generate the PDF reports again | no |
+| `concordance revise <folder> [file.json]` | Replay the comparison with revisions | no |
+| `concordance history [id]` | List the saved analyses, or show one | no |
+| `concordance create-user NAME EMAIL` | Create an account | no |
+| `concordance serve` | Start the API | no |
 
-## Security notes
+`concordance run --no-db` needs only a Gemini key. The results go to `data/outputs/<pdf name>/`.
 
-- Passwords are hashed with bcrypt; sessions are signed JWTs. Set a long random `SECRET_KEY` and never commit `.env`.
-- Anyone who can reach the application can create an account on the sign-up page. `concordance create-user` does the same from the command line. Each user sees only their own analyses.
-- Run behind HTTPS (a reverse proxy such as Caddy or nginx) outside a trusted network.
-- The frontend loads its fonts from Google Fonts. For a fully offline deployment, self-host Plus Jakarta Sans and JetBrains Mono.
-- Uploaded documents and extracted data are business records. Restrict access to `data/` and the database accordingly.
+## Data and security
+
+- `data/` holds one folder per analysis and the uploaded PDFs. Back it up together with the database.
+- These are business documents: restrict the access to `data/` and to the database, and use HTTPS outside a trusted network.
+- Passwords are hashed with bcrypt. Use a long random `SECRET_KEY` and never commit `.env`.
+- Anyone who can reach the application can create an account.
+- The interface loads its fonts from Google Fonts.

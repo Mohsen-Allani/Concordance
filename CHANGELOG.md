@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0 - 2027-01-01
+
+### Changed
+- The application, the reports, the API, the code and the tests are in English. Documents are named PO, DN and Invoice.
+- The first interface, in plain JavaScript, is removed: the React application is the only one.
+- The migrations are replaced by a single one. A database created with 1.0.0 must be created again.
+
+### Fixed
+- Crooked scans are now straightened: recent OpenCV versions measure the angle differently, and the page was turned the wrong way.
+- An analysis with an ambiguous match now enters the review queue as soon as it is uploaded, not only after a first revision.
+- The name of an uploaded file is shown without the date added by the server.
+- The documents of an analysis keep the same order after a revision.
+- Header checks say which two documents they compare.
+
 ## 1.0.0 - 2026-11-23
 
 Repository rebuilt from the latest project version.

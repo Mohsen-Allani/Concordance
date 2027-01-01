@@ -2,52 +2,44 @@
 
 ## Overview
 
-Concordance is a layered pipeline. Each layer takes the previous layer's output and adds one kind of knowledge. Only two layers use a model, which keeps cost and non-determinism confined.
+Concordance is a pipeline of ten stages. Each stage takes the output of the one before it. Only two of them call a model, which limits the cost and the part of the result that can vary.
 
-| Layer | Module | Role | Deterministic |
+| Stage | Module | Role | Calls the model |
 |---|---|---|---|
-| L0 | `stages/ingestion.py` | Split PDF, render pages at 300 dpi, count text characters | yes |
-| L1 | `stages/detection.py` | Native text page or scanned page (character threshold) | yes |
-| L2 | `stages/preprocessing.py` | Deskew, denoise, contrast, scans only | yes |
-| L3 | `stages/classification.py` | Page type: BC, BL, Facture or other | no (model) |
-| L4 | `stages/grouping.py` | Merge consecutive pages into documents, check scope | yes |
-| L5 | `stages/extraction.py` | Page images to structured JSON using a response schema | no (model) |
-| L6 | `stages/normalization.py` | Canonical field names, Decimal amounts, ISO dates, raw strings kept | yes |
-| L7 | `validation/` | Arithmetic solver, discount propagation, certification, confidence | yes |
-| L8 | `comparison/` | BC-anchored three-way matching | yes |
-| L9 | `reporting/`, `db/` | PDF report and PostgreSQL archive | yes |
+| L0 | `stages/ingestion.py` | Split the PDF, render the pages at 300 dpi, count the text characters | no |
+| L1 | `stages/detection.py` | Native page or scanned page (number of characters) | no |
+| L2 | `stages/preprocessing.py` | Straighten, denoise and raise the contrast, scans only | no |
+| L3 | `stages/classification.py` | Type of each page: purchase order (PO), delivery note (DN), invoice or other | yes |
+| L4 | `stages/grouping.py` | Group consecutive pages into documents, check that the PDF is usable | no |
+| L5 | `stages/extraction.py` | Page images to JSON, with one response schema per type | yes |
+| L6 | `stages/normalization.py` | Exact decimal amounts, ISO dates, raw strings kept | no |
+| L7 | `validation/` | Arithmetic solver, discounts, verdict and confidence of each document | no |
+| L8 | `comparison/` | Matching of the lines, with the PO as the reference | no |
+| L9 | `reporting/`, `db/` | PDF report and PostgreSQL | no |
 
-`pipeline.py` orchestrates L0 to L9 and writes each intermediate result under `data/outputs/<pdf>/`. `replay.py` re-runs L6 to L9 from those files without calling the model.
+`pipeline.py` runs L0 to L9 and writes each intermediate result in `data/outputs/<pdf>/`. `replay.py` runs L6 to L9 again from those files, without calling the model.
 
 ## Design principles
 
-- **Extraction is the only expensive step.** Its raw output is archived (JSONB in the database, JSON on disk). Everything after it can be replayed at no cost on identical input.
-- **Revisions are constraints, not edits.** An operator correction never patches an output. It is injected before matching and the chain is replayed in full, so the same documents and revisions always give the same verdict.
-- **Tolerances come from the document.** Absolute thresholds break when amounts change scale. L7 infers the quantum from the printed decimals (Tunisian dinars use three) and the arithmetic structure.
-- **The BC is the reference.** Every comparison is BC to BL and BC to Facture, never BL to Facture.
-- **Evidence hierarchy for matching.** Exact reference, then a code found inside a description, then text similarity. Identifier strength is based on rarity (how many lines carry a code), not on length.
-- **Ambiguity is not consumed.** An ambiguous match does not use up its candidates. When the operator resolves it, the pair is locked before matching reruns.
-- **Semantic similarity is only a veto.** Embeddings can reject a text-level match, never override a code match. The dependency is optional and its absence is silent.
-- **Fail visibly.** Low-confidence results are routed to human review. Reports are written atomically and validated (`%PDF-` header, `%%EOF` trailer) so a truncated file is never served.
-- **Schemas are functional, not example-driven.** Field descriptions given to the model describe a field's role, to avoid overfitting to sample documents.
+- **The extraction is the only expensive step.** Its raw output is kept in the database and on disk. Everything after it can be replayed for free, with the same result.
+- **A revision is a constraint, not an edit.** A correction is applied before the matching and the chain is replayed in full, so the same documents and revisions always give the same result.
+- **Tolerances come from the document.** They follow the decimals it prints (three for the Tunisian dinar) and the structure of its amounts. A fixed threshold would break when the amounts change scale.
+- **The purchase order is the reference.** The delivery note and the invoice are both matched with it. The comparison between the two is deduced from those matches.
+- **Evidence comes in order.** Same reference, then a code found inside a description, then similar text. A code is strong when few lines carry it, whatever its length.
+- **An ambiguity stays open.** It does not use up its candidates. When the operator settles it, the pair is locked before the matching runs again.
+- **Semantic similarity can only refuse.** The optional embeddings can reject a match made on text, never one made on a code.
+- **Failures are visible.** An uncertain result goes to a person. Reports are written in one operation and checked, so a truncated file is never served.
 
 ## Data model
 
-Six tables (see `src/concordance/db/models.py`): users, analyses, documents, product lines, results, reports.
-
-- Monetary amounts are `NUMERIC`, never float.
-- Raw extraction, validation and comparison are stored as JSONB for audit and replay (JSON on SQLite, used for tests only).
-- Operator revisions are archived on the analysis as an audit trail.
+Six tables in `db/models.py`: users, analyses, documents, product lines, results and reports. Amounts are `NUMERIC`, never floating point. The raw extraction, the validation, the comparison and the revisions are stored as JSONB.
 
 ## Web application
 
-FastAPI serves a JSON API under `/api`. The web interface is a React application built with Vite, in `frontend/`. The first interface, in vanilla JS, is still served by FastAPI at `/`. Each user sees only their own analyses. Authentication is OAuth2 password flow with JWT. Uploads are processed in a FastAPI background task; the client polls a job endpoint for progress. Job state is held in memory and is lost on restart, while analyses are durable in the database. See [api.md](api.md).
+FastAPI serves a JSON API under `/api` ([api.md](api.md)). The interface is a React application in `frontend/`. Each user sees only their own analyses; sessions are JWT tokens. An upload runs as a background task and the interface asks for its progress.
 
-## Known gaps and decisions to make
+## Limits
 
-These are deliberate, documented differences from the original design document.
-
-- **pgvector.** Listed in the design document but unused. The semantic gate is a pairwise veto computed in process, not a similarity search, so pgvector adds nothing. Remove it from the document.
-- **Model abstraction.** `stages/classification.py` and `stages/extraction.py` call the Gemini SDK directly. A thin provider interface would make the Qwen3-VL production path concrete.
-- **Dashboard scalability.** `/api/stats` loads analyses in memory. Fine for hundreds, to be replaced by SQL aggregates for thousands.
-- **Concurrency.** Job progress lives in process memory, so the application must run as a single worker. Several workers would need a shared job store or a task queue.
+- The progress of the running analyses is kept in memory, so the API must run as a single process. The finished analyses are in the database.
+- `/api/stats` reads the user's analyses in memory. This is fine for hundreds of them; thousands would need SQL aggregates.
+- The two model stages call the Gemini SDK directly. Another model would need its own version of `classification.py` and `extraction.py`.

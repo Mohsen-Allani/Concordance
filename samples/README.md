@@ -1,10 +1,8 @@
 # Samples
 
-`native_sample.pdf` is a synthetic three-page PDF (purchase order, delivery note,
-invoice) generated for demonstration. It contains no real company data.
+`native_sample.pdf` holds an invented purchase order, delivery note and invoice. No real company appears in it.
 
-Real supplier documents must never be committed. Put them in `samples/private/`,
-which is git-ignored, and process them explicitly:
+Real supplier documents are never committed. Put them in `samples/private/`, which Git ignores:
 
 ```bash
 concordance run samples/private/my_scan.pdf
