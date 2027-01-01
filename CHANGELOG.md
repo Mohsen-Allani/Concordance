@@ -24,6 +24,3 @@ Repository rebuilt from the latest project version.
 - `GET /api/health`, `concordance run --no-db`.
 - Dockerfile, Docker Compose, GitHub Actions CI, Dependabot, pre-commit, Makefile.
 - Documentation: README, architecture, API, operations.
-
-### Removed
-- Two sample PDFs that were scans of real supplier invoices. `samples/native_sample.pdf` (synthetic) remains.

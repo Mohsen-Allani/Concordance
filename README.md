@@ -6,7 +6,7 @@ Automatic three-way matching of **purchase orders (BC)**, **delivery notes (BL)*
 
 Concordance reads a PDF of scanned or digital commercial documents, extracts their content with a Vision-LLM, checks the arithmetic, compares the three documents line by line, and produces a report that tells a human exactly what does not match.
 
-It was built for a Tunisian industrial client where this check was done by hand: slow, error-prone, and complicated by poor scans and supplier formats that never agree on field names.
+The project began during a summer 2026 internship at UlyTech. This check is often done by hand, which is slow and error-prone, especially with poor scans and suppliers who name the same field differently.
 
 ## Features
 

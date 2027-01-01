@@ -234,8 +234,8 @@ export default function LandingPage() {
             </h2>
             <p className="section-lead reveal">
               Avant de payer un fournisseur, il faut s’assurer que la facture correspond à ce qui a
-              été commandé et réellement livré. Chez un client industriel tunisien, ce rapprochement
-              était fait manuellement, document par document.
+              été commandé et réellement livré. Ce rapprochement est souvent fait manuellement,
+              document par document.
             </p>
             <blockquote className="question reveal">
               <span className="question-mark">?</span>
