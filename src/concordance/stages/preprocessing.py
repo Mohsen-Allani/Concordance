@@ -5,8 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-MAX_SKEW_DEG = 10.0   # a larger rotation is a detection error, not a crooked scan
-MIN_SKEW_DEG = 0.5    # below this, the page is left as it is
+MAX_SKEW_DEG = 10.0   # no larger rotation is looked for: scans are never that crooked
+MIN_SKEW_DEG = 0.3    # below this, the page is left as it is
 
 
 def preprocess(image_path: Path, out_path: Path) -> Path:
@@ -18,15 +18,31 @@ def preprocess(image_path: Path, out_path: Path) -> Path:
     return out_path
 
 
-def _straighten(img):
-    coords = np.column_stack(np.where(img < 200))
-    if coords.size == 0:
-        return img
+def _skew(img) -> float:
+    """Rotation, in degrees, that makes the lines of text horizontal.
 
-    angle = cv2.minAreaRect(coords)[-1]
-    if angle < -45:
-        angle = 90 + angle
-    if abs(angle) > MAX_SKEW_DEG or abs(angle) < MIN_SKEW_DEG:
+    When the text is straight, the rows of the image alternate between full and empty:
+    the best angle is the one with the sharpest changes from one row to the next."""
+    scale = 1000 / img.shape[1]
+    small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    ink = cv2.adaptiveThreshold(small, 255, cv2.ADAPTIVE_THRESH_MEAN_C,
+                                cv2.THRESH_BINARY_INV, 31, 25)
+    h, w = ink.shape
+
+    def sharpness(angle):
+        m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+        rows = cv2.warpAffine(ink, m, (w, h)).sum(axis=1, dtype=np.float64)
+        return float(np.square(np.diff(rows)).sum())
+
+    if not ink.any():
+        return 0.0
+    coarse = max(np.arange(-MAX_SKEW_DEG, MAX_SKEW_DEG + 0.5, 0.5), key=sharpness)
+    return float(max(np.arange(coarse - 0.5, coarse + 0.55, 0.1), key=sharpness))
+
+
+def _straighten(img):
+    angle = _skew(img)
+    if abs(angle) < MIN_SKEW_DEG:
         return img
 
     h, w = img.shape

@@ -114,3 +114,24 @@ def test_cleaning_writes_the_image(tmp_path):
     assert preprocess(src, out) == out
     img = cv2.imread(str(out), cv2.IMREAD_GRAYSCALE)
     assert img is not None and img.ndim == 2 and img.shape[0] >= 300
+
+
+@pytest.mark.parametrize("tilt", [-6, -1.8, 0, 2.5, 7])
+def test_a_crooked_scan_is_straightened(tmp_path, tilt):
+    """A page of text lines under a long black rule, turned by `tilt` degrees: the rule
+    must come back horizontal."""
+    page = np.full((1400, 1000), 245, np.uint8)
+    cv2.rectangle(page, (100, 200), (900, 206), 0, -1)
+    for y in range(300, 1200, 45):
+        cv2.putText(page, "2110160   Brass padlock 60 mm   24   pcs", (110, y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1, 60, 2)
+    turn = cv2.getRotationMatrix2D((500, 700), tilt, 1.0)
+    src, out = tmp_path / "scan.png", tmp_path / "clean.png"
+    cv2.imwrite(str(src), cv2.warpAffine(page, turn, (1000, 1400), borderValue=245))
+
+    preprocess(src, out)
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(
+        (cv2.imread(str(out), cv2.IMREAD_GRAYSCALE) < 128).astype(np.uint8))
+    rule = max(boxes[1:], key=lambda box: box[cv2.CC_STAT_WIDTH])
+    # 800 px long: a rule still turned by 0.5 degree would be 7 px higher.
+    assert rule[cv2.CC_STAT_WIDTH] > 780 and rule[cv2.CC_STAT_HEIGHT] <= 14
