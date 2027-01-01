@@ -88,3 +88,7 @@ docs/            architecture, API, operations
 ## Authors
 
 [Mohsen Allani](https://github.com/Mohsen-Allani) and [Mariem Boughizene](https://github.com/Boug-Mariem).
+
+## License
+
+[MIT](LICENSE)

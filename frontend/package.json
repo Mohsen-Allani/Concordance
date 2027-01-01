@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.1.0",
   "description": "React interface of Concordance",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

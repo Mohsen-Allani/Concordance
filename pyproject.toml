@@ -8,6 +8,7 @@ version = "1.1.0"
 description = "Automatic three-way matching of purchase orders, delivery notes and invoices."
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
 authors = [{ name = "Mohsen Allani" }, { name = "Mariem Boughizene" }]
 keywords = ["document-ai", "invoice-matching", "vision-llm", "fastapi", "opencv", "ocr"]
 classifiers = [
