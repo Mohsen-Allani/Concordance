@@ -139,3 +139,7 @@ samples/                one synthetic demo PDF
 ## Privacy
 
 Documents are business records. Keep real supplier documents out of the repository: `data/` and `samples/private/` are git-ignored.
+
+## Authors
+
+[Mohsen Allani](https://github.com/Mohsen-Allani) and [Mariem Boughizene](https://github.com/Boug-Mariem)

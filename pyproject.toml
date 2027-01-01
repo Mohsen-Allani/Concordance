@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Automatic three-way matching of purchase orders, delivery notes and invoices (BC / BL / Facture) with a Vision-LLM extraction pipeline."
 readme = "README.md"
 requires-python = ">=3.11"
-authors = [{ name = "Mohsen Allani" }]
+authors = [{ name = "Mohsen Allani" }, { name = "Mariem Boughizene" }]
 keywords = ["document-ai", "invoice-matching", "vision-llm", "fastapi", "opencv", "ocr"]
 classifiers = [
     "Programming Language :: Python :: 3",
