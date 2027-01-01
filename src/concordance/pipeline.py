@@ -166,7 +166,7 @@ def process_pdf(client, pdf_path: Path, schemas: dict[str, dict],
     if persist:
         if status == "out_of_scope":
             db_status = "out_of_scope"
-        elif any(d["verdict"] == "review" for d in documents):
+        elif comparison["ambiguities"] or any(d["verdict"] == "review" for d in documents):
             db_status = "needs_review"
         else:
             db_status = "completed"

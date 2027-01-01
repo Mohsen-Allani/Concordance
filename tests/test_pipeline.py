@@ -5,6 +5,7 @@ grouping, extraction, validation, comparison, report, database. Only the model i
 simulated; everything else is the real code.
 """
 
+import copy
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from concordance import config, pipeline, replay
 from concordance.db import Analysis, new_session
 from concordance.reporting.generate import _weasyprint
 
-from .data import NATIVE_EXTRACTIONS, NATIVE_PAGE_TYPES
+from .data import NATIVE_EXTRACTIONS, NATIVE_PAGE_TYPES, line
 from .fakes import FakeGemini
 
 
@@ -85,6 +86,21 @@ def test_saved_in_the_database(workspace, db):
         assert po.number == "PO-2025/0142" and len(po.lines) == 4
         assert po.raw_extraction["number"] == "PO-2025/0142"      # raw output archived
         assert len(a.results) == 4
+
+
+def test_an_ambiguous_match_waits_for_a_review(workspace, db):
+    """Two products with the same quantity and price, two vague lines on the DN."""
+    extractions = copy.deepcopy(NATIVE_EXTRACTIONS)
+    order, delivery = (extractions[k] for k in ("PurchaseOrderExtract", "DeliveryNoteExtract"))
+    order["lines"] += [line("NG-09", "Nitrile work gloves, size 9", "40", "3.200", "128.000"),
+                       line("NG-10", "Nitrile work gloves, size 10", "60", "3.200", "192.000")]
+    delivery["lines"] += [line(None, "Nitrile gloves, medium", "40", None, None),
+                          line(None, "Nitrile gloves, large", "60", None, None)]
+    del order["totals"]
+    summary, _ = process(workspace, extractions=extractions, persist=True)
+    assert summary["comparison"]["ambiguous"] == 2
+    with new_session() as session:
+        assert session.get(Analysis, summary["analysis_id"]).status == "needs_review"
 
 
 def test_out_of_scope_before_any_extraction(workspace):
