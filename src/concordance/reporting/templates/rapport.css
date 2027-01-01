@@ -4,7 +4,7 @@
 @page {
   size: A4;
   margin: 15mm 14mm 17mm 14mm;
-  @bottom-left  { content: "UlyTech · Comparaison documentaire";
+  @bottom-left  { content: "Concordance · Comparaison documentaire";
                   font: 6.8pt "DejaVu Sans"; color: #99a1b3; }
   @bottom-right { content: counter(page) " / " counter(pages);
                   font: 6.8pt "DejaVu Sans"; color: #99a1b3; }
